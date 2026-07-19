@@ -1,8 +1,9 @@
 """Skill 运行时加载、合并与工具 namespace 映射。"""
 
 from typing import Any
+from uuid import uuid4
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, tool
 
 from symphony.core.skills import BUILTIN_SKILLS
 from symphony.core.tools import get_tools
@@ -69,3 +70,72 @@ def build_system_prompt(agent: AgentConfig, merged_skill: SkillConfig) -> str:
     if merged_skill.prompt_fragment:
         parts.append(merged_skill.prompt_fragment)
     return "\n\n".join(parts)
+
+
+def _run_id() -> str:
+    return uuid4().hex
+
+
+def workflow_tools_for_skills(
+    skill: SkillConfig, store: Store | None, tenant_id: str
+) -> list[BaseTool]:
+    """为带 workflow 的 skill 生成触发工具。"""
+    if skill.workflow is None:
+        return []
+
+    wf = skill.workflow
+    namespace = skill.namespace
+
+    @tool
+    async def _trigger_workflow(input: str) -> str:
+        """触发 skill 子工作流。"""
+        if store is None:
+            return "workflow error: store not available"
+
+        # 延迟导入避免循环依赖
+        from symphony.core.orchestration import run_fanout, run_pipeline
+        from symphony.core.team import build_team, run_team
+
+        if wf.type == "pipeline":
+            configs = []
+            for aid in wf.agent_ids or []:
+                cfg = await store.get_agent(tenant_id, aid)
+                if cfg is None:
+                    return f"workflow error: agent {aid} not found"
+                configs.append(cfg)
+            output, _ = await run_pipeline(configs, input, _run_id())
+            return output
+
+        if wf.type == "fanout":
+            configs = []
+            for aid in wf.agent_ids or []:
+                cfg = await store.get_agent(tenant_id, aid)
+                if cfg is None:
+                    return f"workflow error: agent {aid} not found"
+                configs.append(cfg)
+            output, _ = await run_fanout(configs, input, _run_id())
+            return output
+
+        if wf.type == "team":
+            if not wf.supervisor_id or not wf.worker_ids:
+                return "workflow error: team workflow requires supervisor_id and worker_ids"
+            supervisor = await store.get_agent(tenant_id, wf.supervisor_id)
+            if supervisor is None:
+                return f"workflow error: supervisor {wf.supervisor_id} not found"
+            workers = []
+            for wid in wf.worker_ids:
+                w = await store.get_agent(tenant_id, wid)
+                if w is None:
+                    return f"workflow error: worker {wid} not found"
+                workers.append(w)
+            team = await build_team(supervisor, workers)
+            output, _ = await run_team(team, input, _run_id())
+            return output
+
+        return f"workflow error: unknown workflow type {wf.type}"
+
+    _trigger_workflow.name = f"{namespace}__workflow"
+    _trigger_workflow.description = (
+        f"Run the {skill.name} workflow ({wf.type}). Input: a task description."
+    )
+    return [_trigger_workflow]

@@ -76,3 +76,18 @@ async def test_load_skills_for_agent():
     loaded = await load_skills_for_agent(agent, store)
     assert len(loaded) == 1
     assert loaded[0].name == "Loaded"
+
+
+def test_workflow_tool_generation():
+    from symphony.core.skill_loader import workflow_tools_for_skills
+    from symphony.models.skill import SkillWorkflow
+
+    skill = SkillConfig(
+        tenant_id="t1",
+        name="Pipeline Skill",
+        namespace="pipeline_skill",
+        workflow=SkillWorkflow(type="pipeline", agent_ids=["a1", "a2"]),
+    )
+    tools = workflow_tools_for_skills(skill, None, "t1")
+    assert len(tools) == 1
+    assert tools[0].name == "pipeline_skill__workflow"

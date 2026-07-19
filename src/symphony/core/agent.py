@@ -19,6 +19,7 @@ from symphony.core.skill_loader import (
     load_skills_for_agent,
     merge_skills,
     namespaced_tools_for_agent,
+    workflow_tools_for_skills,
 )
 from symphony.core.tools import default_tool_names, get_tools
 from symphony.models.agent import AgentConfig, RunStep
@@ -43,6 +44,11 @@ async def build_agent(config: AgentConfig, store: Store | None = None):
 
     # agent 自身工具 + skill 命名空间工具
     tools = namespaced_tools_for_agent(config, skills)
+
+    # skill 子工作流工具
+    for skill in skills:
+        tools.extend(workflow_tools_for_skills(skill, store, config.tenant_id))
+
     if not tools:
         tools = get_tools(default_tool_names())
 
