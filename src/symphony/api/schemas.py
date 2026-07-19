@@ -10,12 +10,14 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from symphony.models.agent import AgentConfig, Run, RunStatus
+from symphony.models.skill import SkillConfig, SkillWorkflow
 
 
 class CreateAgentRequest(BaseModel):
     name: str
     system_prompt: str = "You are a helpful assistant."
     tools: list[str] = Field(default_factory=list)
+    skill_ids: list[str] = Field(default_factory=list)
     model: str = "mock"  # mock | openai | anthropic | openai_compatible | 具体模型名
 
 
@@ -49,12 +51,43 @@ class AgentResponse(BaseModel):
     name: str
     system_prompt: str
     tools: list[str]
+    skill_ids: list[str]
     model: str
     created_at: datetime
 
     @classmethod
     def from_agent(cls, agent: AgentConfig) -> "AgentResponse":
         return cls.model_validate(agent.model_dump())
+
+
+class CreateSkillRequest(BaseModel):
+    name: str
+    description: str = ""
+    namespace: str = ""
+    priority: int = 0
+    tools: list[str] = Field(default_factory=list)
+    prompt_fragment: str = ""
+    params: dict[str, Any] = Field(default_factory=dict)
+    workflow: SkillWorkflow | None = None
+
+
+class SkillResponse(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    description: str
+    namespace: str
+    priority: int
+    tools: list[str]
+    prompt_fragment: str
+    params: dict[str, Any]
+    workflow: dict[str, Any] | None
+    builtin: bool
+    created_at: datetime
+
+    @classmethod
+    def from_skill(cls, skill: SkillConfig) -> "SkillResponse":
+        return cls.model_validate(skill.model_dump())
 
 
 class RunResponse(BaseModel):

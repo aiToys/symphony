@@ -18,6 +18,7 @@ async def create_agent(
         name=req.name,
         system_prompt=req.system_prompt,
         tools=req.tools,
+        skill_ids=req.skill_ids,
         model=req.model,
     )
     await store.save_agent(agent)

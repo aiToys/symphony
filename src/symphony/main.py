@@ -8,15 +8,17 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from symphony.api.deps import get_store
-from symphony.api.routes import agents, orchestration, runs, teams, ui
+from symphony.api.routes import agents, orchestration, runs, skills, teams, ui
 from symphony.config import STATIC_DIR, settings
+from symphony.core.skills import register_builtin_skills
 
 logging.basicConfig(level=logging.INFO)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """启动时初始化存储（如 SQLite/Postgres 建表），关闭时无需特殊处理。"""
+    """启动时初始化存储（如 SQLite/Postgres 建表）并注册代码内置 skill。"""
+    register_builtin_skills()
     store = get_store()
     await store.init()
     yield
@@ -67,4 +69,5 @@ app.include_router(agents.router)
 app.include_router(runs.router)
 app.include_router(teams.router)
 app.include_router(orchestration.router)
+app.include_router(skills.router)
 app.include_router(ui.router)
