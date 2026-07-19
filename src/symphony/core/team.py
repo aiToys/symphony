@@ -14,7 +14,7 @@ from symphony.core.llm import LLMProvider, MockChatModel
 from symphony.models.agent import AgentConfig, RunStep
 
 
-def build_team(supervisor: AgentConfig, workers: list[AgentConfig]):
+async def build_team(supervisor: AgentConfig, workers: list[AgentConfig]):
     """构建 supervisor agent，其工具为各 worker（agent-as-tool）。"""
     if not workers:
         raise ValueError("team requires at least one worker")
@@ -25,7 +25,7 @@ def build_team(supervisor: AgentConfig, workers: list[AgentConfig]):
     if isinstance(model, MockChatModel):
         model.mock_tool_name = _tool_name(first)
         model.mock_tool_args = {"task": "处理这个子任务"}
-    worker_tools = [_make_worker_tool(w) for w in workers]
+    worker_tools = [await _make_worker_tool(w) for w in workers]
     checkpointer = MemorySaver()
     return create_react_agent(
         model,
@@ -40,11 +40,11 @@ def _tool_name(worker: AgentConfig) -> str:
     return worker.name.replace(" ", "_").replace("-", "_").lower()
 
 
-def _make_worker_tool(worker: AgentConfig):
+async def _make_worker_tool(worker: AgentConfig):
     """将 worker agent 包装为可被 supervisor 调用的 async tool。"""
     name = _tool_name(worker)
     # 预构建 worker agent（mock 构建轻量；真实模型也只构建一次）
-    worker_agent = build_agent(worker)
+    worker_agent = await build_agent(worker)
 
     async def _delegate(task: str) -> str:
         """委派子任务给 worker。"""

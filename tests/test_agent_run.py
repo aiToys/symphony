@@ -96,3 +96,37 @@ def test_async_run_eventually_completes(client: TestClient, tenant_headers):
             break
         time.sleep(0.1)
     assert status == "completed", resp.json()
+
+
+def test_sync_run_with_skill_uses_namespaced_tool(client: TestClient, tenant_headers):
+    """挂载 skill 的 agent 应能调用带 namespace 的 skill 工具。"""
+    resp = client.post(
+        "/skills",
+        json={
+            "name": "Math Skill",
+            "tools": ["calculator"],
+            "prompt_fragment": "Always use calculator.",
+        },
+        headers=tenant_headers,
+    )
+    skill_id = resp.json()["id"]
+
+    resp = client.post(
+        "/agents",
+        json={"name": "skill-agent", "model": "mock", "skill_ids": [skill_id]},
+        headers=tenant_headers,
+    )
+    agent_id = resp.json()["id"]
+
+    resp = client.post(
+        f"/agents/{agent_id}/runs",
+        json={"input": "算一下 2+3", "mode": "sync"},
+        headers=tenant_headers,
+    )
+    assert resp.status_code == 201
+    run = resp.json()
+    assert run["status"] == "completed"
+
+    # 步骤中应出现带 namespace 的工具名
+    tool_steps = [s for s in run["steps"] if s["role"] == "tool"]
+    assert any("math_skill__calculator" in (s.get("name") or "") for s in tool_steps)

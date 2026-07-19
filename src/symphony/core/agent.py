@@ -13,27 +13,50 @@ from langgraph.checkpoint.memory import MemorySaver
 # P0 暂保留以避免引入 langchain（YAGNI），P2 协作编排阶段统一迁移。
 from langgraph.prebuilt import create_react_agent
 
-from symphony.core.llm import LLMProvider
+from symphony.core.llm import LLMProvider, MockChatModel
+from symphony.core.skill_loader import (
+    build_system_prompt,
+    load_skills_for_agent,
+    merge_skills,
+    namespaced_tools_for_agent,
+)
 from symphony.core.tools import default_tool_names, get_tools
 from symphony.models.agent import AgentConfig, RunStep
+from symphony.store.base import Store
 
 
-def build_agent(config: AgentConfig):
+async def build_agent(config: AgentConfig, store: Store | None = None):
     """根据 AgentConfig 构建 LangGraph ReAct agent（compiled graph）。
 
     - LLM 来自 LLMProvider（mock / openai）。
     - 工具按 config.tools 解析，未指定则用默认集合（保证 mock 闭环可跑通）。
+    - 如果 agent 挂载了 skill，从 store 加载并合并 tools/prompt。
     - checkpointer 用内存实现（重启丢失，P1 换 PostgresSaver 以支持恢复）。
     """
     model = LLMProvider.get(config.model)
-    tool_names = config.tools or default_tool_names()
-    tools = get_tools(tool_names)
+
+    # 加载并合并 skill
+    skills = []
+    if store is not None and config.skill_ids:
+        skills = await load_skills_for_agent(config, store)
+    merged = merge_skills(skills)
+
+    # agent 自身工具 + skill 命名空间工具
+    tools = namespaced_tools_for_agent(config, skills)
+    if not tools:
+        tools = get_tools(default_tool_names())
+
+    # mock 模式下让其调用实际可用的第一个工具（可能是 namespace 后的工具名）
+    if isinstance(model, MockChatModel) and tools:
+        model.mock_tool_name = tools[0].name
+
+    system_prompt = build_system_prompt(config, merged)
     checkpointer = MemorySaver()
     return create_react_agent(
         model,
         tools,
         checkpointer=checkpointer,
-        prompt=config.system_prompt,
+        prompt=system_prompt,
     )
 
 

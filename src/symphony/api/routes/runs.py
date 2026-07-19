@@ -30,7 +30,7 @@ async def create_run(
     await store.save_run(run)
 
     async def execute():
-        a = build_agent(agent)
+        a = await build_agent(agent, store)
         return await run_agent(a, run.input, run.id)
 
     if req.mode == "sync":
