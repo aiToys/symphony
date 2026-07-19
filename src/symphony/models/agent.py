@@ -34,9 +34,11 @@ class AgentConfig(BaseModel):
     id: str = Field(default_factory=_uuid)
     tenant_id: str
     name: str
-    system_prompt: str
+    system_prompt: str = ""
     # 工具名列表，引用 core.tools 中预置的工具
     tools: list[str] = Field(default_factory=list)
+    # Skill ID 列表，用于动态挂载能力
+    skill_ids: list[str] = Field(default_factory=list)
     # 模型标识：mock | openai
     model: str = "mock"
     created_at: datetime = Field(default_factory=_now)
