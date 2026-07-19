@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Symphony · Agent 协作平台</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
+</head>
+<body>
+<div id="app" class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">🎵</span>
+      <span class="brand-name">Symphony</span>
+    </div>
+    <nav class="nav">
+      <a class="nav-item active" data-route="dashboard"><span class="nav-ico">▦</span> Dashboard</a>
+      <a class="nav-item" data-route="agents"><span class="nav-ico">◍</span> Agents</a>
+      <a class="nav-item" data-route="runs"><span class="nav-ico">▹</span> Runs</a>
+      <a class="nav-item" data-route="collaborate"><span class="nav-ico">⇄</span> 协作</a>
+      <a class="nav-item" data-route="settings"><span class="nav-ico">⚙</span> 设置</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="kv"><span>LLM</span><b id="sbLLM">—</b></div>
+      <div class="kv"><span>存储</span><b id="sbStorage">—</b></div>
+      <div class="kv"><span>认证</span><b id="sbAuth">—</b></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="pageTitle">Dashboard</h1>
+        <span id="pageSub" class="page-sub"></span>
+      </div>
+      <div class="topbar-right">
+        <label class="field-inline">
+          <span>Tenant</span>
+          <input id="tenantInput" placeholder="demo-tenant" autocomplete="off">
+        </label>
+        <label class="field-inline">
+          <span>API Key</span>
+          <input id="apikeyInput" placeholder="可选" type="password" autocomplete="off">
+        </label>
+        <button class="btn btn-ghost" id="saveConfigBtn">保存配置</button>
+      </div>
+    </header>
+    <section id="view" class="view"></section>
+  </main>
+</div>
+
+<div id="toasts" class="toasts"></div>
+
+<div id="modal" class="modal-overlay hidden">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="modalTitle"></h3>
+      <button class="icon-btn" id="modalClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
