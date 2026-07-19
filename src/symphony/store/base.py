@@ -9,6 +9,7 @@ Store 负责 AgentConfig 与 Run 的持久化。
 from typing import Protocol, runtime_checkable
 
 from symphony.models.agent import AgentConfig, Run, RunStatus, RunStep
+from symphony.models.skill import SkillConfig
 
 
 @runtime_checkable
@@ -44,6 +45,14 @@ class Store(Protocol):
         finished_at=None,
     ) -> None: ...
 
+    async def save_skill(self, skill: SkillConfig) -> None: ...
+
+    async def get_skill(self, tenant_id: str, skill_id: str) -> SkillConfig | None: ...
+
+    async def list_skills(self, tenant_id: str) -> list[SkillConfig]: ...
+
+    async def delete_skill(self, tenant_id: str, skill_id: str) -> None: ...
+
 
 class InMemoryStore:
     """进程内存储实现。按 tenant_id 做行级隔离（跨租户不可见）。"""
@@ -51,6 +60,7 @@ class InMemoryStore:
     def __init__(self) -> None:
         self._agents: dict[str, AgentConfig] = {}
         self._runs: dict[str, Run] = {}
+        self._skills: dict[str, SkillConfig] = {}
 
     async def init(self) -> None:
         """内存存储无需初始化。"""
@@ -105,3 +115,23 @@ class InMemoryStore:
             run.started_at = started_at
         if finished_at is not None:
             run.finished_at = finished_at
+
+    async def save_skill(self, skill: SkillConfig) -> None:
+        self._skills[skill.id] = skill
+
+    async def get_skill(self, tenant_id: str, skill_id: str) -> SkillConfig | None:
+        skill = self._skills.get(skill_id)
+        if skill is None or (skill.tenant_id != tenant_id and skill.tenant_id != "_builtin"):
+            return None
+        return skill
+
+    async def list_skills(self, tenant_id: str) -> list[SkillConfig]:
+        return [
+            s for s in self._skills.values()
+            if s.tenant_id == tenant_id or s.tenant_id == "_builtin"
+        ]
+
+    async def delete_skill(self, tenant_id: str, skill_id: str) -> None:
+        skill = self._skills.get(skill_id)
+        if skill and skill.tenant_id == tenant_id:
+            del self._skills[skill_id]

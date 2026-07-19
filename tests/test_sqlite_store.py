@@ -1,6 +1,7 @@
 """SQLite 持久化测试：验证数据跨实例持久化（模拟重启不丢）。"""
 
 from symphony.models.agent import AgentConfig, Run, RunStatus
+from symphony.models.skill import SkillConfig
 from symphony.store.sqlite import SQLiteStore
 
 
@@ -44,4 +45,51 @@ async def test_sqlite_tenant_isolation(tmp_path):
     await store.save_agent(agent)
     assert await store.get_agent("t2", agent.id) is None
     assert await store.get_agent("t1", agent.id) is not None
+    await store.dispose()
+
+
+async def test_sqlite_skill_persistence(tmp_path):
+    path = str(tmp_path / "skill.db")
+    store = SQLiteStore(path)
+    await store.init()
+    skill = SkillConfig(tenant_id="t1", name="Analyzer", tools=["calculator"])
+    await store.save_skill(skill)
+
+    fetched = await store.get_skill("t1", skill.id)
+    assert fetched is not None
+    assert fetched.name == "Analyzer"
+    assert fetched.tools == ["calculator"]
+
+    skills = await store.list_skills("t1")
+    assert len(skills) == 1
+
+    await store.delete_skill("t1", skill.id)
+    assert await store.get_skill("t1", skill.id) is None
+    await store.dispose()
+
+
+async def test_sqlite_builtin_skill_visible_to_all_tenants(tmp_path):
+    """_builtin 租户的 skill 对任意租户可见。"""
+    path = str(tmp_path / "builtin_skill.db")
+    store = SQLiteStore(path)
+    await store.init()
+    builtin = SkillConfig(
+        tenant_id="_builtin", name="BuiltinSkill", tools=["tool1"]
+    )
+    await store.save_skill(builtin)
+
+    # get_skill 对任意租户可见
+    fetched_t1 = await store.get_skill("t1", builtin.id)
+    assert fetched_t1 is not None
+    assert fetched_t1.name == "BuiltinSkill"
+    fetched_t2 = await store.get_skill("t2", builtin.id)
+    assert fetched_t2 is not None
+
+    # list_skills 包含 builtin skill
+    skills_t1 = await store.list_skills("t1")
+    assert len(skills_t1) == 1
+    assert skills_t1[0].tenant_id == "_builtin"
+    skills_t2 = await store.list_skills("t2")
+    assert len(skills_t2) == 1
+
     await store.dispose()

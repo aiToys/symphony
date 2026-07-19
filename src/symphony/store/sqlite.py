@@ -6,11 +6,12 @@
 
 import json
 
-from sqlalchemy import Column, DateTime, String, Text, select
+from sqlalchemy import Column, DateTime, Integer, String, Text, or_, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from symphony.models.agent import AgentConfig, Run, RunStatus, RunStep
+from symphony.models.skill import SkillConfig, SkillWorkflow
 
 
 class Base(DeclarativeBase):
@@ -47,6 +48,25 @@ class RunRow(Base):
     created_at = Column(DateTime, nullable=False)
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
+
+class SkillRow(Base):
+    """Skill 配置表。"""
+
+    __tablename__ = "skills"
+
+    id = Column(String, primary_key=True)
+    tenant_id = Column(String, index=True, nullable=False)
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=False, default="")
+    namespace = Column(String, nullable=False)
+    priority = Column(Integer, nullable=False, default=0)
+    tools = Column(Text, nullable=False, default="[]")
+    prompt_fragment = Column(Text, nullable=False, default="")
+    params = Column(Text, nullable=False, default="{}")
+    workflow = Column(Text, nullable=True)
+    builtin = Column(String, nullable=False, default="false")  # sqlite 无 bool
+    source = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False)
 
 
 class SQLiteStore:
@@ -142,6 +162,42 @@ class SQLiteStore:
                 row.finished_at = finished_at
             await session.commit()
 
+    async def save_skill(self, skill: SkillConfig) -> None:
+        async with self._sessionmaker() as session:
+            await session.merge(_skill_to_row(skill))
+            await session.commit()
+
+    async def get_skill(self, tenant_id: str, skill_id: str) -> SkillConfig | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(SkillRow, skill_id)
+            if row is None or (
+                row.tenant_id != tenant_id and row.tenant_id != "_builtin"
+            ):
+                return None
+            return _skill_from_row(row)
+
+    async def list_skills(self, tenant_id: str) -> list[SkillConfig]:
+        async with self._sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    select(SkillRow).where(
+                        or_(
+                            SkillRow.tenant_id == tenant_id,
+                            SkillRow.tenant_id == "_builtin",
+                        )
+                    )
+                )
+            ).scalars().all()
+            return [_skill_from_row(r) for r in rows]
+
+    async def delete_skill(self, tenant_id: str, skill_id: str) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(SkillRow, skill_id)
+            if row is None or row.tenant_id != tenant_id:
+                return
+            await session.delete(row)
+            await session.commit()
+
 
 class PostgresStore(SQLiteStore):
     """PostgreSQL 存储（生产级，需 Postgres 服务 + DATABASE_URL）。
@@ -210,4 +266,40 @@ def _run_from_row(row: RunRow) -> Run:
         created_at=row.created_at,
         started_at=row.started_at,
         finished_at=row.finished_at,
+    )
+
+
+def _skill_to_row(skill: SkillConfig) -> SkillRow:
+    return SkillRow(
+        id=skill.id,
+        tenant_id=skill.tenant_id,
+        name=skill.name,
+        description=skill.description,
+        namespace=skill.namespace,
+        priority=skill.priority,
+        tools=json.dumps(skill.tools),
+        prompt_fragment=skill.prompt_fragment,
+        params=json.dumps(skill.params),
+        workflow=json.dumps(skill.workflow.model_dump()) if skill.workflow else None,
+        builtin="true" if skill.builtin else "false",
+        source=skill.source,
+        created_at=skill.created_at,
+    )
+
+
+def _skill_from_row(row: SkillRow) -> SkillConfig:
+    return SkillConfig(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        name=row.name,
+        description=row.description,
+        namespace=row.namespace,
+        priority=row.priority,
+        tools=json.loads(row.tools or "[]"),
+        prompt_fragment=row.prompt_fragment,
+        params=json.loads(row.params or "{}"),
+        workflow=SkillWorkflow(**json.loads(row.workflow)) if row.workflow else None,
+        builtin=row.builtin == "true",
+        source=row.source,
+        created_at=row.created_at,
     )
