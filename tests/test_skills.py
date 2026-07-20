@@ -39,3 +39,22 @@ def test_skill_tenant_isolation(client: TestClient, tenant_headers, other_tenant
 
     resp = client.get(f"/skills/{skill_id}", headers=other_tenant_headers)
     assert resp.status_code == 404
+
+
+def test_builtin_skill_visible_in_list(client: TestClient, tenant_headers):
+    """代码内置 skill 应在 /skills 列表中可见，且可被任意租户查询。"""
+    resp = client.get("/skills", headers=tenant_headers)
+    assert resp.status_code == 200
+    namespaces = [s["namespace"] for s in resp.json()]
+    assert "data_analysis" in namespaces
+
+    # 按 id（即 namespace）查询内置 skill
+    resp = client.get("/skills/data_analysis", headers=tenant_headers)
+    assert resp.status_code == 200
+    assert resp.json()["builtin"] is True
+
+
+def test_builtin_skill_cannot_be_deleted(client: TestClient, tenant_headers):
+    """代码内置 skill 不允许删除。"""
+    resp = client.delete("/skills/data_analysis", headers=tenant_headers)
+    assert resp.status_code == 403
