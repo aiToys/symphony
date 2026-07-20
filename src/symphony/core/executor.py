@@ -7,8 +7,9 @@ P1 替换为 ArqExecutor + Redis（跨进程、可恢复、可水平扩展）。
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Awaitable, Callable, Protocol, runtime_checkable
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Protocol, runtime_checkable
 
 from symphony.models.agent import Run, RunStatus, RunStep
 from symphony.store.base import Store
@@ -20,7 +21,7 @@ ExecuteFn = Callable[[], Awaitable[tuple[str, list[RunStep]]]]
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 @runtime_checkable

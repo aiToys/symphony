@@ -100,10 +100,7 @@ def _extract_steps(messages: list) -> list[RunStep]:
     for msg in messages:
         kind = msg.__class__.__name__
         if kind == "AIMessage":
-            tool_calls = [
-                _tool_call_to_dict(tc)
-                for tc in (getattr(msg, "tool_calls", None) or [])
-            ]
+            tool_calls = [_tool_call_to_dict(tc) for tc in (getattr(msg, "tool_calls", None) or [])]
             steps.append(
                 RunStep(
                     role="ai",

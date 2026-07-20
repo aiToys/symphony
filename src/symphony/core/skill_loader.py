@@ -59,8 +59,8 @@ def namespaced_tools_for_agent(agent: AgentConfig, skills: list[SkillConfig]) ->
     tools.extend(get_tools(agent.tools or []))
     # skill 工具有 namespace
     for skill in skills:
-        for tool in get_tools(skill.tools or []):
-            tools.append(_rename_tool(tool, skill.namespace))
+        for t in get_tools(skill.tools or []):
+            tools.append(_rename_tool(t, skill.namespace))
     return tools
 
 

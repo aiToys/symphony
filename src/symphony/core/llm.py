@@ -103,9 +103,7 @@ class LLMProvider:
 def _openai_model() -> BaseChatModel:
     """构造 OpenAI ChatModel（惰性 import，避免 mock 模式下加载 openai 依赖）。"""
     if not settings.openai_api_key:
-        raise RuntimeError(
-            "OPENAI_API_KEY 未配置；请在 .env 设置后使用 LLM_MODE=openai"
-        )
+        raise RuntimeError("OPENAI_API_KEY 未配置；请在 .env 设置后使用 LLM_MODE=openai")
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(
@@ -117,9 +115,7 @@ def _openai_model() -> BaseChatModel:
 def _anthropic_model() -> BaseChatModel:
     """构造 Anthropic ChatModel（惰性 import，避免未使用时加载 anthropic 依赖）。"""
     if not settings.anthropic_api_key:
-        raise RuntimeError(
-            "ANTHROPIC_API_KEY 未配置；请在 .env 设置后使用 LLM_MODE=anthropic"
-        )
+        raise RuntimeError("ANTHROPIC_API_KEY 未配置；请在 .env 设置后使用 LLM_MODE=anthropic")
     from langchain_anthropic import ChatAnthropic
 
     return ChatAnthropic(
@@ -145,7 +141,9 @@ def _openai_compatible_model(model: str | None) -> BaseChatModel:
     from langchain_openai import ChatOpenAI
 
     # 如果 agent.model 是模式名而非具体模型名，回退到全局默认模型
-    selected_model = model if model and model not in KNOWN_MODES else settings.openai_compatible_model
+    selected_model = (
+        model if model and model not in KNOWN_MODES else settings.openai_compatible_model
+    )
     if not selected_model:
         raise RuntimeError(
             "model 未指定；请在 agent 配置中设置 model，或在 .env 设置 OPENAI_COMPATIBLE_MODEL"

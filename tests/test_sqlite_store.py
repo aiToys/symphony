@@ -12,9 +12,7 @@ async def test_sqlite_persistence_across_instances(tmp_path):
     # 实例 1：写入数据
     store1 = SQLiteStore(path)
     await store1.init()
-    agent = AgentConfig(
-        tenant_id="t1", name="a", system_prompt="p", tools=["echo"], model="mock"
-    )
+    agent = AgentConfig(tenant_id="t1", name="a", system_prompt="p", tools=["echo"], model="mock")
     await store1.save_agent(agent)
     run = Run(tenant_id="t1", agent_id=agent.id, input="hi")
     await store1.save_run(run)
@@ -73,9 +71,7 @@ async def test_sqlite_builtin_skill_visible_to_all_tenants(tmp_path):
     path = str(tmp_path / "builtin_skill.db")
     store = SQLiteStore(path)
     await store.init()
-    builtin = SkillConfig(
-        tenant_id="_builtin", name="BuiltinSkill", tools=["tool1"]
-    )
+    builtin = SkillConfig(tenant_id="_builtin", name="BuiltinSkill", tools=["tool1"])
     await store.save_skill(builtin)
 
     # get_skill 对任意租户可见

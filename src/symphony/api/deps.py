@@ -24,9 +24,7 @@ def _build_store() -> Store:
         from symphony.store.sqlite import PostgresStore
 
         if not settings.database_url:
-            raise RuntimeError(
-                "DATABASE_URL 未配置；STORAGE_BACKEND=postgres 时需要"
-            )
+            raise RuntimeError("DATABASE_URL 未配置；STORAGE_BACKEND=postgres 时需要")
         return PostgresStore(settings.database_url)
     return InMemoryStore()
 

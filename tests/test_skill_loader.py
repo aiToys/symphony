@@ -48,9 +48,7 @@ def test_merge_skills_prompt_and_params():
 
 def test_namespace_tool_mapping():
     agent = AgentConfig(tenant_id="t1", name="a", tools=["echo"])
-    skill = SkillConfig(
-        tenant_id="t1", name="My Skill", namespace="my_skill", tools=["calculator"]
-    )
+    skill = SkillConfig(tenant_id="t1", name="My Skill", namespace="my_skill", tools=["calculator"])
     tools = namespaced_tools_for_agent(agent, [skill])
     names = [t.name for t in tools]
     assert "echo" in names
@@ -59,9 +57,7 @@ def test_namespace_tool_mapping():
 
 def test_build_system_prompt():
     agent = AgentConfig(tenant_id="t1", name="a", system_prompt="You are a helper.")
-    merged = SkillConfig(
-        tenant_id="t1", name="M", prompt_fragment="Use tools when needed."
-    )
+    merged = SkillConfig(tenant_id="t1", name="M", prompt_fragment="Use tools when needed.")
     prompt = build_system_prompt(agent, merged)
     assert "You are a helper." in prompt
     assert "Use tools when needed." in prompt

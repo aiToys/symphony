@@ -132,9 +132,7 @@ def test_sync_run_with_skill_uses_namespaced_tool(client: TestClient, tenant_hea
     assert any("math_skill__calculator" in (s.get("name") or "") for s in tool_steps)
 
 
-def test_dynamic_skill_change_takes_effect_immediately(
-    client: TestClient, tenant_headers
-):
+def test_dynamic_skill_change_takes_effect_immediately(client: TestClient, tenant_headers):
     """动态 skill 修改后，已挂载的 agent 下次执行应使用新配置。"""
     resp = client.post(
         "/skills",

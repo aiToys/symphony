@@ -14,9 +14,7 @@ from symphony.core.llm import LLMProvider, MockChatModel
 from symphony.models.agent import AgentConfig, RunStep
 
 
-async def build_team(
-    supervisor: AgentConfig, workers: list[AgentConfig], store=None
-):
+async def build_team(supervisor: AgentConfig, workers: list[AgentConfig], store=None):
     """构建 supervisor agent，其工具为各 worker（agent-as-tool）。"""
     if not workers:
         raise ValueError("team requires at least one worker")
@@ -55,8 +53,7 @@ async def _make_worker_tool(worker: AgentConfig, store=None):
 
     _delegate.__name__ = name
     _delegate.__doc__ = (
-        f"Delegate a subtask to worker '{worker.name}'. "
-        f"Specialty: {worker.system_prompt[:120]}"
+        f"Delegate a subtask to worker '{worker.name}'. Specialty: {worker.system_prompt[:120]}"
     )
     return tool(_delegate)
 

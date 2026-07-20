@@ -48,9 +48,7 @@ async def authenticate(request: Request, call_next):
         return await call_next(request)
     api_key = request.headers.get("X-API-Key", "")
     if api_key not in settings.api_keys_set:
-        return JSONResponse(
-            status_code=401, content={"detail": "invalid or missing API key"}
-        )
+        return JSONResponse(status_code=401, content={"detail": "invalid or missing API key"})
     return await call_next(request)
 
 

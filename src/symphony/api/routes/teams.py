@@ -29,9 +29,7 @@ async def create_team_run(
     for wid in req.worker_ids:
         w = await store.get_agent(tenant, wid)
         if w is None:
-            raise HTTPException(
-                status_code=404, detail=f"worker agent not found: {wid}"
-            )
+            raise HTTPException(status_code=404, detail=f"worker agent not found: {wid}")
         workers.append(w)
 
     run = Run(tenant_id=tenant, agent_id=req.supervisor_id, input=req.input)

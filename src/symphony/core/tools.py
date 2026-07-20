@@ -4,7 +4,7 @@
 P0 提供 ``calculator`` 与 ``echo`` 两个示例工具，并维护按名引用的注册表。
 """
 
-from typing import Callable
+from collections.abc import Callable
 
 from langchain_core.tools import BaseTool, tool
 

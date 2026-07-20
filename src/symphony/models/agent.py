@@ -3,8 +3,8 @@
 所有模型带 tenant_id，实现多租户行级隔离。
 """
 
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
@@ -12,14 +12,14 @@ from pydantic import BaseModel, Field
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _uuid() -> str:
     return uuid4().hex
 
 
-class RunStatus(str, Enum):
+class RunStatus(StrEnum):
     """运行状态机：queued -> running -> completed | failed。"""
 
     QUEUED = "queued"

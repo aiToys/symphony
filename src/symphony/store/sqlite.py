@@ -49,6 +49,7 @@ class RunRow(Base):
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
 
+
 class SkillRow(Base):
     """Skill 配置表。"""
 
@@ -74,9 +75,7 @@ class SQLiteStore:
 
     def __init__(self, path: str = "symphony.db") -> None:
         self._engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        self._sessionmaker = async_sessionmaker(
-            self._engine, expire_on_commit=False
-        )
+        self._sessionmaker = async_sessionmaker(self._engine, expire_on_commit=False)
         self._initialized = False
 
     async def init(self) -> None:
@@ -106,19 +105,19 @@ class SQLiteStore:
     async def list_agents(self, tenant_id: str) -> list[AgentConfig]:
         async with self._sessionmaker() as session:
             rows = (
-                await session.execute(
-                    select(AgentRow).where(AgentRow.tenant_id == tenant_id)
-                )
-            ).scalars().all()
+                (await session.execute(select(AgentRow).where(AgentRow.tenant_id == tenant_id)))
+                .scalars()
+                .all()
+            )
             return [_agent_from_row(r) for r in rows]
 
     async def list_runs(self, tenant_id: str) -> list[Run]:
         async with self._sessionmaker() as session:
             rows = (
-                await session.execute(
-                    select(RunRow).where(RunRow.tenant_id == tenant_id)
-                )
-            ).scalars().all()
+                (await session.execute(select(RunRow).where(RunRow.tenant_id == tenant_id)))
+                .scalars()
+                .all()
+            )
             return [_run_from_row(r) for r in rows]
 
     async def save_run(self, run: Run) -> None:
@@ -170,24 +169,26 @@ class SQLiteStore:
     async def get_skill(self, tenant_id: str, skill_id: str) -> SkillConfig | None:
         async with self._sessionmaker() as session:
             row = await session.get(SkillRow, skill_id)
-            if row is None or (
-                row.tenant_id != tenant_id and row.tenant_id != "_builtin"
-            ):
+            if row is None or (row.tenant_id != tenant_id and row.tenant_id != "_builtin"):
                 return None
             return _skill_from_row(row)
 
     async def list_skills(self, tenant_id: str) -> list[SkillConfig]:
         async with self._sessionmaker() as session:
             rows = (
-                await session.execute(
-                    select(SkillRow).where(
-                        or_(
-                            SkillRow.tenant_id == tenant_id,
-                            SkillRow.tenant_id == "_builtin",
+                (
+                    await session.execute(
+                        select(SkillRow).where(
+                            or_(
+                                SkillRow.tenant_id == tenant_id,
+                                SkillRow.tenant_id == "_builtin",
+                            )
                         )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return [_skill_from_row(r) for r in rows]
 
     async def delete_skill(self, tenant_id: str, skill_id: str) -> None:

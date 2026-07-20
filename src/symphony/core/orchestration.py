@@ -51,14 +51,12 @@ async def run_fanout(
         _label(steps, cfg.name)
         return output, steps
 
-    results = await asyncio.gather(
-        *[_run_one(i, c) for i, c in enumerate(configs)]
-    )
+    results = await asyncio.gather(*[_run_one(i, c) for i, c in enumerate(configs)])
     all_steps: list[RunStep] = []
     for _, steps in results:
         all_steps.extend(steps)
     # 聚合：拼接各 agent 输出
     aggregated = "\n---\n".join(
-        f"[{cfg.name}]: {output}" for cfg, (output, _) in zip(configs, results)
+        f"[{cfg.name}]: {output}" for cfg, (output, _) in zip(configs, results, strict=False)
     )
     return aggregated, all_steps

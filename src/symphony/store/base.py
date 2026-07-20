@@ -127,7 +127,8 @@ class InMemoryStore:
 
     async def list_skills(self, tenant_id: str) -> list[SkillConfig]:
         return [
-            s for s in self._skills.values()
+            s
+            for s in self._skills.values()
             if s.tenant_id == tenant_id or s.tenant_id == "_builtin"
         ]
 
