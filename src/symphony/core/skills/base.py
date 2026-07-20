@@ -28,11 +28,13 @@ class Skill:
         """子类通常无需重写；类属性即配置。"""
 
     def to_config(self) -> SkillConfig:
+        namespace = self.namespace or self.name.lower().replace(" ", "_").replace("-", "_")
         return SkillConfig(
+            id=namespace,
             tenant_id="_builtin",
             name=self.name,
             description=self.description,
-            namespace=self.namespace or self.name.lower().replace(" ", "_").replace("-", "_"),
+            namespace=namespace,
             priority=self.priority,
             tools=self.tools or [],
             prompt_fragment=self.prompt_fragment,

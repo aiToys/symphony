@@ -38,7 +38,7 @@ async def create_team_run(
     await store.save_run(run)
 
     async def execute():
-        team = await build_team(supervisor, workers)
+        team = await build_team(supervisor, workers, store)
         return await run_team(team, run.input, run.id)
 
     if req.mode == "sync":

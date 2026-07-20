@@ -103,7 +103,7 @@ def workflow_tools_for_skills(
                 if cfg is None:
                     return f"workflow error: agent {aid} not found"
                 configs.append(cfg)
-            output, _ = await run_pipeline(configs, input, _run_id())
+            output, _ = await run_pipeline(configs, input, _run_id(), store)
             return output
 
         if wf.type == "fanout":
@@ -113,7 +113,7 @@ def workflow_tools_for_skills(
                 if cfg is None:
                     return f"workflow error: agent {aid} not found"
                 configs.append(cfg)
-            output, _ = await run_fanout(configs, input, _run_id())
+            output, _ = await run_fanout(configs, input, _run_id(), store)
             return output
 
         if wf.type == "team":
@@ -128,7 +128,7 @@ def workflow_tools_for_skills(
                 if w is None:
                     return f"workflow error: worker {wid} not found"
                 workers.append(w)
-            team = await build_team(supervisor, workers)
+            team = await build_team(supervisor, workers, store)
             output, _ = await run_team(team, input, _run_id())
             return output
 

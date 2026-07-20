@@ -16,4 +16,4 @@ def register_builtin_skills() -> None:
         if isinstance(attr, type) and issubclass(attr, Skill) and attr is not Skill:
             instance = attr()
             cfg = instance.to_config()
-            BUILTIN_SKILLS[cfg.namespace] = cfg
+            BUILTIN_SKILLS[cfg.id] = cfg

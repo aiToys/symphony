@@ -38,7 +38,7 @@ async def create_pipeline_run(
     await store.save_run(run)
 
     async def execute():
-        return await run_pipeline(configs, run.input, run.id)
+        return await run_pipeline(configs, run.input, run.id, store)
 
     if req.mode == "sync":
         updated = await executor.execute_sync(run, execute)
@@ -65,7 +65,7 @@ async def create_fanout_run(
     await store.save_run(run)
 
     async def execute():
-        return await run_fanout(configs, run.input, run.id)
+        return await run_fanout(configs, run.input, run.id, store)
 
     if req.mode == "sync":
         updated = await executor.execute_sync(run, execute)

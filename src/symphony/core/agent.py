@@ -52,9 +52,11 @@ async def build_agent(config: AgentConfig, store: Store | None = None):
     if not tools:
         tools = get_tools(default_tool_names())
 
-    # mock 模式下让其调用实际可用的第一个工具（可能是 namespace 后的工具名）
+    # mock 模式下让其调用实际可用的第一个非 workflow 工具
     if isinstance(model, MockChatModel) and tools:
-        model.mock_tool_name = tools[0].name
+        non_workflow_tools = [t for t in tools if not t.name.endswith("__workflow")]
+        if non_workflow_tools:
+            model.mock_tool_name = non_workflow_tools[0].name
 
     system_prompt = build_system_prompt(config, merged)
     checkpointer = MemorySaver()

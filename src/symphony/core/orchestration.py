@@ -20,13 +20,16 @@ def _label(steps: list[RunStep], agent_name: str) -> None:
 
 
 async def run_pipeline(
-    configs: list[AgentConfig], user_input: str, run_id: str
+    configs: list[AgentConfig],
+    user_input: str,
+    run_id: str,
+    store=None,
 ) -> tuple[str, list[RunStep]]:
     """串行：前一个 agent 输出作为后一个输入，返回最终输出与全部步骤。"""
     current = user_input
     all_steps: list[RunStep] = []
     for i, cfg in enumerate(configs):
-        agent = await build_agent(cfg)
+        agent = await build_agent(cfg, store)
         output, steps = await run_agent(agent, current, thread_id=f"{run_id}-p{i}")
         _label(steps, cfg.name)
         all_steps.extend(steps)
@@ -35,12 +38,15 @@ async def run_pipeline(
 
 
 async def run_fanout(
-    configs: list[AgentConfig], user_input: str, run_id: str
+    configs: list[AgentConfig],
+    user_input: str,
+    run_id: str,
+    store=None,
 ) -> tuple[str, list[RunStep]]:
     """并行：同一输入分发给所有 agent，聚合各输出。"""
 
     async def _run_one(i: int, cfg: AgentConfig):
-        agent = await build_agent(cfg)
+        agent = await build_agent(cfg, store)
         output, steps = await run_agent(agent, user_input, thread_id=f"{run_id}-f{i}")
         _label(steps, cfg.name)
         return output, steps
