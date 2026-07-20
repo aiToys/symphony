@@ -39,7 +39,11 @@ async def update_skill(
     existing = await store.get_skill(tenant, skill_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="skill not found")
-    updated = existing.model_copy(update=req.model_dump())
+    update_data = req.model_dump()
+    # namespace 留空时保留原值，避免被清空
+    if not update_data.get("namespace"):
+        update_data["namespace"] = existing.namespace
+    updated = existing.model_copy(update=update_data)
     updated.id = skill_id
     await store.save_skill(updated)
     return SkillResponse.from_skill(updated)

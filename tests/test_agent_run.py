@@ -130,3 +130,44 @@ def test_sync_run_with_skill_uses_namespaced_tool(client: TestClient, tenant_hea
     # 步骤中应出现带 namespace 的工具名
     tool_steps = [s for s in run["steps"] if s["role"] == "tool"]
     assert any("math_skill__calculator" in (s.get("name") or "") for s in tool_steps)
+
+
+def test_dynamic_skill_change_takes_effect_immediately(
+    client: TestClient, tenant_headers
+):
+    """动态 skill 修改后，已挂载的 agent 下次执行应使用新配置。"""
+    resp = client.post(
+        "/skills",
+        json={"name": "Empty Skill", "tools": ["echo"], "prompt_fragment": "Old."},
+        headers=tenant_headers,
+    )
+    skill_id = resp.json()["id"]
+
+    resp = client.post(
+        "/agents",
+        json={"name": "dynamic-agent", "model": "mock", "skill_ids": [skill_id]},
+        headers=tenant_headers,
+    )
+    agent_id = resp.json()["id"]
+
+    # 更新 skill：增加 calculator
+    client.put(
+        f"/skills/{skill_id}",
+        json={
+            "name": "Empty Skill",
+            "tools": ["calculator"],
+            "prompt_fragment": "Use calculator.",
+        },
+        headers=tenant_headers,
+    )
+
+    resp = client.post(
+        f"/agents/{agent_id}/runs",
+        json={"input": "算一下 2+3", "mode": "sync"},
+        headers=tenant_headers,
+    )
+    assert resp.status_code == 201
+    run = resp.json()
+    assert run["status"] == "completed"
+    tool_steps = [s for s in run["steps"] if s["role"] == "tool"]
+    assert any("empty_skill__calculator" in (s.get("name") or "") for s in tool_steps)

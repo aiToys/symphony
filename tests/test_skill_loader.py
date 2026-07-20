@@ -78,6 +78,17 @@ async def test_load_skills_for_agent():
     assert loaded[0].name == "Loaded"
 
 
+def test_multiple_skills_namespace_isolation():
+    """两个 skill 同名工具应映射到不同 namespace。"""
+    s1 = SkillConfig(tenant_id="t1", name="Web", namespace="web", tools=["echo"])
+    s2 = SkillConfig(tenant_id="t1", name="DB", namespace="db", tools=["echo"])
+    agent = AgentConfig(tenant_id="t1", name="a")
+    tools = namespaced_tools_for_agent(agent, [s1, s2])
+    names = [t.name for t in tools]
+    assert "web__echo" in names
+    assert "db__echo" in names
+
+
 def test_workflow_tool_generation():
     from symphony.core.skill_loader import workflow_tools_for_skills
     from symphony.models.skill import SkillWorkflow
