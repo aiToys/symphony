@@ -3,7 +3,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const state = { route: "dashboard", agents: [], runs: [], config: loadConfig() };
+const state = { route: "dashboard", agents: [], runs: [], skills: [], config: loadConfig() };
 
 function loadConfig() {
   try { return JSON.parse(localStorage.getItem("symphony") || "{}"); } catch { return {}; }
@@ -62,6 +62,7 @@ function runsTable(runs) {
 const routes = {
   dashboard: { title: "Dashboard", sub: "平台总览", render: renderDashboard },
   agents: { title: "Agents", sub: "管理 agent 配置", render: renderAgents },
+  skills: { title: "Skills", sub: "管理可复用能力包", render: renderSkills },
   runs: { title: "Runs", sub: "运行记录与步骤追踪", render: renderRuns },
   collaborate: { title: "协作", sub: "多 agent 编排", render: renderCollaborate },
   settings: { title: "设置", sub: "平台配置", render: renderSettings },
@@ -111,19 +112,25 @@ function drawAgents() {
   el.innerHTML = `<table class="table"><thead><tr><th>ID</th><th>名称</th><th>模型</th><th>工具</th><th>创建时间</th><th></th></tr></thead><tbody>${list.map(a => `<tr><td class="id-cell">${short(a.id)} <button class="icon-btn copy-btn" title="复制" onclick="copy('${a.id}')">⧉</button></td><td><b>${esc(a.name)}</b></td><td>${modelBadge(a.model)}</td><td class="mono-sm">${(a.tools||[]).join(", ") || "-"}</td><td class="mono-sm">${fmtTime(a.created_at)}</td><td><button class="btn btn-ghost btn-sm" onclick="showAgent('${a.id}')">详情</button> <button class="btn btn-ghost btn-sm" onclick="quickRun('${a.id}')">运行</button></td></tr>`).join("")}</tbody></table>`;
 }
 
-function showCreateAgent() {
+async function showCreateAgent() {
+  if (!state.skills.length) {
+    try { state.skills = await api("GET", "/skills"); } catch {}
+  }
+  const skillOpts = state.skills.map(s => `<option value="${s.id}">${esc(s.name)} · ${esc(s.namespace)}</option>`).join("");
   modal("创建 Agent", `<div class="form-grid">
     <div class="form-field"><label>名称 *</label><input id="agName" placeholder="my-agent"></div>
     <div class="form-field"><label>模型</label><select id="agModel"><option value="mock">mock</option><option value="openai">openai</option><option value="anthropic">anthropic</option><option value="openai_compatible">openai_compatible</option><option value="qwen3.6-plus">qwen3.6-plus</option><option value="kimi-k2.5">kimi-k2.5</option><option value="glm-5">glm-5</option><option value="deepseek-v4-flash">deepseek-v4-flash</option><option value="doubao-seed-1.8">doubao-seed-1.8</option></select></div>
     <div class="form-field full"><label>System Prompt</label><textarea id="agPrompt">You are a helpful assistant.</textarea></div>
     <div class="form-field full"><label>工具（逗号分隔）</label><input id="agTools" value="calculator, echo"></div>
+    <div class="form-field full"><label>Skills（按住 Ctrl/Cmd 多选）</label><select id="agSkills" multiple style="min-height:90px">${skillOpts}</select></div>
   </div><div class="divider"></div><div class="row"><div class="spacer"></div><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="createAgent()">创建</button></div>`);
 }
 
 async function createAgent() {
   const tools = $("#agTools").value.split(",").map(s => s.trim()).filter(Boolean);
+  const skill_ids = [...($("#agSkills")?.selectedOptions || [])].map(o => o.value);
   try {
-    await api("POST", "/agents", { name: $("#agName").value, system_prompt: $("#agPrompt").value, tools, model: $("#agModel").value });
+    await api("POST", "/agents", { name: $("#agName").value, system_prompt: $("#agPrompt").value, tools, skill_ids, model: $("#agModel").value });
     closeModal(); toast("Agent 已创建", "success"); renderAgents();
   } catch {}
 }
@@ -131,12 +138,81 @@ async function createAgent() {
 function showAgent(id) {
   const a = state.agents.find(x => x.id === id);
   if (!a) return;
+  const skillNames = (a.skill_ids || []).map(sid => {
+    const s = state.skills.find(x => x.id === sid);
+    return s ? esc(s.name) : short(sid);
+  }).join(", ") || "-";
   modal(a.name, `<div class="kv-list">
     <div class="row"><span class="muted">ID</span><span class="mono">${esc(a.id)} <button class="copy-btn" onclick="copy('${a.id}')">复制</button></span></div>
     <div class="row"><span class="muted">模型</span>${modelBadge(a.model)}</div>
     <div class="row"><span class="muted">创建时间</span><span class="mono-sm">${fmtTime(a.created_at)}</span></div>
     <div class="row"><span class="muted">工具</span><span class="mono-sm">${(a.tools||[]).join(", ") || "-"}</span></div>
+    <div class="row"><span class="muted">Skills</span><span class="mono-sm">${skillNames}</span></div>
   </div><div class="section-title">System Prompt</div><div class="json-viewer" style="background:#f8fafc;color:#0f172a">${esc(a.system_prompt)}</div>`);
+}
+
+async function renderSkills() {
+  $("#view").innerHTML = `<div class="toolbar"><div class="toolbar-left"><input class="search" id="skillSearch" placeholder="搜索 skill…"></div><button class="btn btn-primary" onclick="showCreateSkill()">+ 创建 Skill</button></div><div class="card"><div id="skillsList" class="card-body">加载中…</div></div>`;
+  try {
+    state.skills = await api("GET", "/skills");
+    drawSkills();
+    $("#skillSearch").oninput = drawSkills;
+  } catch {}
+}
+
+function drawSkills() {
+  const q = ($("#skillSearch")?.value || "").toLowerCase();
+  const list = state.skills.filter(s => s.name.toLowerCase().includes(q) || s.namespace.toLowerCase().includes(q));
+  const el = $("#skillsList");
+  if (!list.length) { el.innerHTML = emptyState("暂无 Skill", "点击「创建 Skill」开始"); return; }
+  el.innerHTML = `<table class="table"><thead><tr><th>ID</th><th>名称</th><th>Namespace</th><th>工具</th><th>优先级</th><th>内置</th><th></th></tr></thead><tbody>${list.map(s => `<tr><td class="id-cell">${short(s.id)} <button class="icon-btn copy-btn" title="复制" onclick="copy('${s.id}')">⧉</button></td><td><b>${esc(s.name)}</b></td><td class="mono-sm">${esc(s.namespace)}</td><td class="mono-sm">${(s.tools||[]).join(", ") || "-"}</td><td>${s.priority}</td><td>${s.builtin ? "是" : "否"}</td><td><button class="btn btn-ghost btn-sm" onclick="showSkill('${s.id}')">详情</button>${s.builtin ? "" : ` <button class="btn btn-ghost btn-sm" onclick="deleteSkill('${s.id}')">删除</button>`}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function showCreateSkill() {
+  modal("创建 Skill", `<div class="form-grid">
+    <div class="form-field"><label>名称 *</label><input id="skName" placeholder="my-skill"></div>
+    <div class="form-field"><label>Namespace</label><input id="skNamespace" placeholder="留空自动生成"></div>
+    <div class="form-field"><label>优先级</label><input id="skPriority" type="number" value="0"></div>
+    <div class="form-field full"><label>描述</label><input id="skDesc" placeholder="简述能力"></div>
+    <div class="form-field full"><label>Prompt 片段</label><textarea id="skPrompt">You are a specialized assistant.</textarea></div>
+    <div class="form-field full"><label>工具（逗号分隔）</label><input id="skTools" value="calculator, echo"></div>
+  </div><div class="divider"></div><div class="row"><div class="spacer"></div><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="createSkill()">创建</button></div>`);
+}
+
+async function createSkill() {
+  const tools = $("#skTools").value.split(",").map(s => s.trim()).filter(Boolean);
+  const body = {
+    name: $("#skName").value,
+    namespace: $("#skNamespace").value.trim(),
+    priority: parseInt($("#skPriority").value || "0", 10),
+    description: $("#skDesc").value,
+    prompt_fragment: $("#skPrompt").value,
+    tools,
+  };
+  try {
+    await api("POST", "/skills", body);
+    closeModal(); toast("Skill 已创建", "success"); renderSkills();
+  } catch {}
+}
+
+function showSkill(id) {
+  const s = state.skills.find(x => x.id === id);
+  if (!s) return;
+  modal(s.name, `<div class="kv-list">
+    <div class="row"><span class="muted">ID</span><span class="mono">${esc(s.id)} <button class="copy-btn" onclick="copy('${s.id}')">复制</button></span></div>
+    <div class="row"><span class="muted">Namespace</span><span class="mono-sm">${esc(s.namespace)}</span></div>
+    <div class="row"><span class="muted">优先级</span><span>${s.priority}</span></div>
+    <div class="row"><span class="muted">内置</span><span>${s.builtin ? "是" : "否"}</span></div>
+    <div class="row"><span class="muted">工具</span><span class="mono-sm">${(s.tools||[]).join(", ") || "-"}</span></div>
+  </div><div class="section-title">描述</div><div class="json-viewer" style="background:#f8fafc;color:#0f172a">${esc(s.description || "（空）")}</div><div class="section-title">Prompt 片段</div><div class="json-viewer" style="background:#f8fafc;color:#0f172a">${esc(s.prompt_fragment || "（空）")}</div>`);
+}
+
+async function deleteSkill(id) {
+  if (!confirm("确定删除该 Skill？")) return;
+  try {
+    await api("DELETE", `/skills/${id}`);
+    toast("Skill 已删除", "success"); renderSkills();
+  } catch {}
 }
 
 function quickRun(id) { navigate("runs"); setTimeout(() => { $("#runAgent").value = id; }, 80); }
@@ -294,5 +370,5 @@ async function init() {
   navigate("dashboard");
 }
 
-Object.assign(window, { navigate, showCreateAgent, createAgent, showAgent, quickRun, submitRun, showRun, pollRun, renderRuns, renderDashboard, setMode, submitCollab, closeModal, copy });
+Object.assign(window, { navigate, showCreateAgent, createAgent, showAgent, quickRun, submitRun, showRun, pollRun, renderRuns, renderDashboard, renderSkills, showCreateSkill, createSkill, showSkill, deleteSkill, setMode, submitCollab, closeModal, copy });
 init();
