@@ -21,8 +21,16 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
+# Runtime data
+*.db
+*.db-journal
+*.log
+
 # Env / editor
 .env
 .DS_Store
 .vscode/
 .idea/
+
+# OS
+Thumbs.db

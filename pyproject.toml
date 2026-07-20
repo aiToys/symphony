@@ -23,6 +23,7 @@ dependencies = [
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
+    "ruff>=0.6",
 ]
 
 [build-system]
@@ -40,3 +41,28 @@ filterwarnings = [
     # Starlette 当前要求安装尚未发布的 httpx2；此为上游已知问题，暂过滤以保持测试输出干净。
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
 ]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501",  # line too long（由 format 处理）
+    "B008",  # do not perform function call in argument defaults（FastAPI Depends 常用）
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["symphony"]
+
+[tool.ruff.format]
+quote-style = "double"
+
