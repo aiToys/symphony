@@ -1,15 +1,31 @@
 """存储抽象与内存实现。
 
-Store 负责 AgentConfig 与 Run 的持久化。
+Store 负责 AgentConfig / Run / 动态 Skill 的持久化。
 - InMemoryStore：进程内字典（开发 / 测试）。
 - SQLiteStore：文件级持久化（无需外部服务，单机生产可用）。
 两者均实现 Store Protocol，上层零改动切换。
+
+复合主键 (tenant_id, id)：多租户隔离由主键本身保证，
+不同租户可复用同一业务 id，杜绝单列主键下的跨租户 ID 占用。
+
+代码内置 skill（BUILTIN_SKILLS）不落库，由 core/skills 内存注册表统一管理，
+路由层在 list/get 时叠加暴露——store 只负责动态 skill，单一真相来源。
 """
 
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from symphony.models.agent import AgentConfig, Run, RunStatus, RunStep
+from symphony.models.agent import (
+    AgentConfig,
+    MCPServerSpec,
+    Run,
+    RunStatus,
+    RunStep,
+    WebhookToolSpec,
+)
 from symphony.models.skill import SkillConfig
+from symphony.models.tenant import Tenant
+from symphony.utils import utc_now
 
 
 @runtime_checkable
@@ -20,17 +36,31 @@ class Store(Protocol):
         """初始化存储（建表等），幂等。内存实现为空操作。"""
         ...
 
+    async def dispose(self) -> None:
+        """释放资源（连接池等），优雅关闭时调用。内存实现为空操作。"""
+        ...
+
     async def save_agent(self, agent: AgentConfig) -> None: ...
 
     async def get_agent(self, tenant_id: str, agent_id: str) -> AgentConfig | None: ...
 
     async def list_agents(self, tenant_id: str) -> list[AgentConfig]: ...
 
+    async def delete_agent(self, tenant_id: str, agent_id: str) -> None: ...
+
     async def save_run(self, run: Run) -> None: ...
 
     async def get_run(self, tenant_id: str, run_id: str) -> Run | None: ...
 
-    async def list_runs(self, tenant_id: str) -> list[Run]: ...
+    async def list_runs(
+        self,
+        tenant_id: str,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        agent_id: str | None = None,
+        thread_id: str | None = None,
+    ) -> list[Run]: ...
 
     async def update_run(
         self,
@@ -43,7 +73,20 @@ class Store(Protocol):
         error: str | None = None,
         started_at=None,
         finished_at=None,
+        token_usage: dict[str, int] | None = None,
     ) -> None: ...
+
+    async def cancel_run_if_active(self, tenant_id: str, run_id: str) -> bool:
+        """CAS 取消：仅当 run 非终态时标记 CANCELLED，返回是否更新（消除竞态覆写）。"""
+        ...
+
+    async def delete_old_runs(self, before: datetime) -> int:
+        """删除 finished_at 早于 before 的终态 run，返回删除数（防表膨胀）。"""
+        ...
+
+    async def count_runs_by_status(self) -> dict[str, int]:
+        """全局 run 计数（按 status 聚合，供 /metrics 暴露运维指标）。"""
+        ...
 
     async def save_skill(self, skill: SkillConfig) -> None: ...
 
@@ -53,41 +96,85 @@ class Store(Protocol):
 
     async def delete_skill(self, tenant_id: str, skill_id: str) -> None: ...
 
+    async def save_mcp_server(self, server: MCPServerSpec) -> None: ...
+
+    async def get_mcp_server(self, tenant_id: str, server_id: str) -> MCPServerSpec | None: ...
+
+    async def list_mcp_servers(self, tenant_id: str) -> list[MCPServerSpec]: ...
+
+    async def delete_mcp_server(self, tenant_id: str, server_id: str) -> None: ...
+
+    async def save_webhook_tool(self, tool: WebhookToolSpec) -> None: ...
+
+    async def get_webhook_tool(self, tenant_id: str, tool_id: str) -> WebhookToolSpec | None: ...
+
+    async def list_webhook_tools(self, tenant_id: str) -> list[WebhookToolSpec]: ...
+
+    async def delete_webhook_tool(self, tenant_id: str, tool_id: str) -> None: ...
+
+    # ---------- 租户（顶层治理实体，无 tenant_id 隔离参数——用自身 id 标识）----------
+    async def save_tenant(self, tenant: Tenant) -> None: ...
+
+    async def get_tenant(self, tenant_id: str) -> Tenant | None: ...
+
+    async def list_tenants(self) -> list[Tenant]: ...
+
 
 class InMemoryStore:
-    """进程内存储实现。按 tenant_id 做行级隔离（跨租户不可见）。"""
+    """进程内存储实现。
+
+    键为 (tenant_id, id) 复合键，租户隔离由键本身保证（跨租户天然不可见）。
+    """
 
     def __init__(self) -> None:
-        self._agents: dict[str, AgentConfig] = {}
-        self._runs: dict[str, Run] = {}
-        self._skills: dict[str, SkillConfig] = {}
+        self._agents: dict[tuple[str, str], AgentConfig] = {}
+        self._runs: dict[tuple[str, str], Run] = {}
+        self._skills: dict[tuple[str, str], SkillConfig] = {}
+        self._mcp_servers: dict[tuple[str, str], MCPServerSpec] = {}
+        self._webhook_tools: dict[tuple[str, str], WebhookToolSpec] = {}
+        # 租户为顶层实体，键即 id（无 tenant_id 复合）
+        self._tenants: dict[str, Tenant] = {}
 
     async def init(self) -> None:
         """内存存储无需初始化。"""
 
+    async def dispose(self) -> None:
+        """内存存储无需释放（对称实现，供 lifespan 统一调用）。"""
+
     async def save_agent(self, agent: AgentConfig) -> None:
-        self._agents[agent.id] = agent
+        self._agents[(agent.tenant_id, agent.id)] = agent
 
     async def get_agent(self, tenant_id: str, agent_id: str) -> AgentConfig | None:
-        agent = self._agents.get(agent_id)
-        if agent is None or agent.tenant_id != tenant_id:
-            return None
-        return agent
+        return self._agents.get((tenant_id, agent_id))
 
     async def list_agents(self, tenant_id: str) -> list[AgentConfig]:
-        return [a for a in self._agents.values() if a.tenant_id == tenant_id]
+        return [a for (t, _), a in self._agents.items() if t == tenant_id]
+
+    async def delete_agent(self, tenant_id: str, agent_id: str) -> None:
+        self._agents.pop((tenant_id, agent_id), None)
 
     async def save_run(self, run: Run) -> None:
-        self._runs[run.id] = run
+        self._runs[(run.tenant_id, run.id)] = run
 
     async def get_run(self, tenant_id: str, run_id: str) -> Run | None:
-        run = self._runs.get(run_id)
-        if run is None or run.tenant_id != tenant_id:
-            return None
-        return run
+        return self._runs.get((tenant_id, run_id))
 
-    async def list_runs(self, tenant_id: str) -> list[Run]:
-        return [r for r in self._runs.values() if r.tenant_id == tenant_id]
+    async def list_runs(
+        self,
+        tenant_id: str,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        agent_id: str | None = None,
+        thread_id: str | None = None,
+    ) -> list[Run]:
+        runs = [r for (t, _), r in self._runs.items() if t == tenant_id]
+        if agent_id is not None:
+            runs = [r for r in runs if r.agent_id == agent_id]
+        if thread_id is not None:
+            runs = [r for r in runs if r.thread_id == thread_id]
+        runs = sorted(runs, key=lambda r: r.created_at, reverse=True)
+        return runs[offset : offset + limit] if limit is not None else runs[offset:]
 
     async def update_run(
         self,
@@ -100,8 +187,9 @@ class InMemoryStore:
         error: str | None = None,
         started_at=None,
         finished_at=None,
+        token_usage: dict[str, int] | None = None,
     ) -> None:
-        run = await self.get_run(tenant_id, run_id)
+        run = self._runs.get((tenant_id, run_id))
         if run is None:
             return
         run.status = status
@@ -115,24 +203,82 @@ class InMemoryStore:
             run.started_at = started_at
         if finished_at is not None:
             run.finished_at = finished_at
+        if token_usage is not None:
+            run.token_usage = token_usage
+
+    async def cancel_run_if_active(self, tenant_id: str, run_id: str) -> bool:
+        """CAS 取消：仅当 run 非终态时标记 CANCELLED（同步无 await，原子）。"""
+        run = self._runs.get((tenant_id, run_id))
+        if run is None or run.status in (
+            RunStatus.COMPLETED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        ):
+            return False
+        run.status = RunStatus.CANCELLED
+        run.finished_at = utc_now()
+        return True
+
+    async def delete_old_runs(self, before: datetime) -> int:
+        stale = [
+            k
+            for k, r in self._runs.items()
+            if r.status in (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED)
+            and r.finished_at is not None
+            and r.finished_at < before
+        ]
+        for k in stale:
+            del self._runs[k]
+        return len(stale)
+
+    async def count_runs_by_status(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for r in self._runs.values():
+            key = r.status.value if hasattr(r.status, "value") else str(r.status)
+            counts[key] = counts.get(key, 0) + 1
+        return counts
 
     async def save_skill(self, skill: SkillConfig) -> None:
-        self._skills[skill.id] = skill
+        self._skills[(skill.tenant_id, skill.id)] = skill
 
     async def get_skill(self, tenant_id: str, skill_id: str) -> SkillConfig | None:
-        skill = self._skills.get(skill_id)
-        if skill is None or (skill.tenant_id != tenant_id and skill.tenant_id != "_builtin"):
-            return None
-        return skill
+        return self._skills.get((tenant_id, skill_id))
 
     async def list_skills(self, tenant_id: str) -> list[SkillConfig]:
-        return [
-            s
-            for s in self._skills.values()
-            if s.tenant_id == tenant_id or s.tenant_id == "_builtin"
-        ]
+        return [s for (t, _), s in self._skills.items() if t == tenant_id]
 
     async def delete_skill(self, tenant_id: str, skill_id: str) -> None:
-        skill = self._skills.get(skill_id)
-        if skill and skill.tenant_id == tenant_id:
-            del self._skills[skill_id]
+        self._skills.pop((tenant_id, skill_id), None)
+
+    async def save_mcp_server(self, server: MCPServerSpec) -> None:
+        self._mcp_servers[(server.tenant_id, server.id)] = server
+
+    async def get_mcp_server(self, tenant_id: str, server_id: str) -> MCPServerSpec | None:
+        return self._mcp_servers.get((tenant_id, server_id))
+
+    async def list_mcp_servers(self, tenant_id: str) -> list[MCPServerSpec]:
+        return [s for (t, _), s in self._mcp_servers.items() if t == tenant_id]
+
+    async def delete_mcp_server(self, tenant_id: str, server_id: str) -> None:
+        self._mcp_servers.pop((tenant_id, server_id), None)
+
+    async def save_webhook_tool(self, tool: WebhookToolSpec) -> None:
+        self._webhook_tools[(tool.tenant_id, tool.id)] = tool
+
+    async def get_webhook_tool(self, tenant_id: str, tool_id: str) -> WebhookToolSpec | None:
+        return self._webhook_tools.get((tenant_id, tool_id))
+
+    async def list_webhook_tools(self, tenant_id: str) -> list[WebhookToolSpec]:
+        return [t for (tn, _), t in self._webhook_tools.items() if tn == tenant_id]
+
+    async def delete_webhook_tool(self, tenant_id: str, tool_id: str) -> None:
+        self._webhook_tools.pop((tenant_id, tool_id), None)
+
+    async def save_tenant(self, tenant: Tenant) -> None:
+        self._tenants[tenant.id] = tenant
+
+    async def get_tenant(self, tenant_id: str) -> Tenant | None:
+        return self._tenants.get(tenant_id)
+
+    async def list_tenants(self) -> list[Tenant]:
+        return list(self._tenants.values())

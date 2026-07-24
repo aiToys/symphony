@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-44%20passed-brightgreen.svg)](#测试)
+[![CI](https://github.com/aitoys/symphony/actions/workflows/ci.yml/badge.svg)](https://github.com/aitoys/symphony/actions/workflows/ci.yml)
 
 ## 特性
 
@@ -18,13 +18,53 @@
   - 动态 skill（API/控制台创建，同租户隔离）
   - 多 skill 挂载，namespace 冲突隔离，priority 合并
 - **多 LLM provider**：mock（零配置）/ OpenAI / Anthropic / OpenAI 兼容网关，惰性加载
-- **持久化**：内存（默认）/ SQLite（文件级，重启不丢）/ Postgres（生产），可配置切换
+- **持久化**：SQLite（文件级，重启不丢，默认）/ 内存（开发）/ Postgres（生产），可配置切换
 - **多租户隔离**：`X-Tenant-ID` 行级隔离
 - **API Key 认证**：可选启用（为空则关闭，开发友好）
 - **同步 / 异步执行**：sync 阻塞返回 / async 入队轮询
+- **工具生态（三层）**：内置工具 + 自定义 webhook 工具（HTTP 接口包装为 agent 工具，JSON Schema 描述参数）+ MCP server 接入（动态加载，复用整个 MCP 生态：github / filesystem / 向量检索…）
+- **多轮会话**：`thread_id` 跨 run 共享历史（checkpointer 单例）；`GET /runs?thread_id=` 按会话聚合
+- **可观测与治理**：运行取消（`POST /runs/{id}/cancel`）、就绪探活（`/health/ready`）、token 用量统计（成本归因）、结构化日志（JSON + request_id 贯穿请求链路）
 - **内置 Web 控制台**：`/ui` 可视化管理，纯 HTML/JS 无构建步骤
 
+## 架构
+
+```mermaid
+flowchart TB
+  UI[Web 控制台 /ui] --> Routes
+  CLIENT[REST / SSE 客户端] --> Routes
+  subgraph API[API 层 · FastAPI]
+    Routes[Agents / Runs / Skills / Teams / Orchestration 路由]
+    Auth[认证中间件 + 多租户隔离]
+    Routes --> Auth
+  end
+  subgraph Core[核心编排层]
+    Exec[Executor 限流 / 调度 / 取消]
+    Agent[Agent 构建 · LangGraph ReAct]
+    Orch[pipeline / fanout / team]
+    Skills[Skill 加载 · namespace 隔离]
+    Tools[内置 + Webhook + MCP 工具]
+  end
+  subgraph Store[存储层 · Protocol]
+    SQLite[(SQLite)]
+    PG[(Postgres)]
+    MEM[(InMemory)]
+  end
+  LLM[LLM Provider · mock / OpenAI / Anthropic / 兼容网关]
+  Auth --> Exec
+  Exec --> Agent
+  Agent --> Orch
+  Agent --> Skills --> Tools
+  Agent --> LLM
+  Exec --> Store
+```
+
+分层 `API → Core → Store`，依赖倒置（Store / Executor 均为 Protocol 抽象）。每个 Agent 可挂载 Skill、内置/Webhook/MCP 工具，经 Executor 限流调度后调用 LLM；Store 可在内存 / SQLite / Postgres 间切换而不影响上层。
+
 ## 快速开始
+
+> 需先安装 [uv](https://docs.astral.sh/uv/)（Python 包与项目管理器）：
+> `curl -LsSf https://astral.sh/uv/install.sh | sh`
 
 ```bash
 uv sync
@@ -34,7 +74,44 @@ uv run uvicorn symphony.main:app --reload
 - 控制台：http://localhost:8000/ui
 - API 文档：http://localhost:8000/docs
 
-默认 mock LLM + 内存存储，零配置即可跑通完整闭环（含工具调用、多模式协作与 skill 挂载）。
+或 Docker 一键启动：
+
+```bash
+docker build -t symphony . && docker run -p 8000:8000 --env-file .env symphony
+# 或带 Postgres 后端：docker compose up -d
+```
+
+可运行示例见 [`examples/`](examples/)（单 agent / pipeline / SSE 消费，均零配置可跑）。
+
+默认 mock LLM + SQLite 存储，零配置即可跑通完整闭环（含工具调用、多模式协作与 skill 挂载），重启数据不丢失。
+
+### 开箱即演示
+
+服务启动时会自动为 `demo-tenant` 播种一套演示数据（幂等，可由 `SEED_DEMO_DATA=false` 关闭）：
+
+- **7 个 agent**：数学计算、数据分析师（内置 skill）、中文写作（动态 skill）、翻译官、摘要助手、supervisor 编排主管、内容流水线入口（workflow skill）
+- **3 个 skill**：内置 `data_analysis` + 动态 `zh_writer` + 带 pipeline 子工作流的 `content_pipeline`
+- **3 条历史 Run**：单 agent / pipeline / fan-out 各一条，控制台 Dashboard 打开即有数据
+
+控制台顶部 Tenant 填 `demo-tenant`，即可在 Agents / Skills / Runs / 协作 各页面直接演示全部场景。
+
+### 真实 LLM 多 Agent 协作（`real-demo` 租户）
+
+切换到真实 LLM（如 `LLM_MODE=openai_compatible` 并配置网关）后，启动时额外为 `real-demo` 租户播种 3 个业务 agent：
+
+- **行业研究员** → **商业分析师** → **策略撰稿人**（pipeline 串行协作）
+- 输入一个商业问题，产出「结论 / 三大机会 / 关键风险 / 建议下一步」结构化策略报告
+- 单 agent 无法达到这种分工深度——这是 Symphony 相比单个数字员工的核心价值
+
+控制台切到 `real-demo` 租户，到「协作」页选 pipeline 模式勾选三个 agent 提交，或：
+
+```bash
+curl -X POST http://localhost:8000/orchestration/pipeline \
+  -H "Content-Type: application/json" -H "X-Tenant-ID: real-demo" \
+  -d '{"agent_ids":["rd-researcher","rd-analyst","rd-writer"],"input":"AI 编程助手赛道的市场机会","mode":"sync"}'
+```
+
+mock 模式下此租户不播种（避免无意义输出误导验收）。
 
 ## 配置（`.env`）
 
@@ -52,11 +129,13 @@ OPENAI_COMPATIBLE_BASE_URL=
 OPENAI_COMPATIBLE_API_KEY=
 OPENAI_COMPATIBLE_MODEL=
 
-STORAGE_BACKEND=memory      # memory | sqlite | postgres
+STORAGE_BACKEND=sqlite      # memory | sqlite | postgres
 SQLITE_PATH=symphony.db
 DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/symphony
 
-API_KEYS=                   # 逗号分隔；为空则关闭认证
+API_KEYS=                   # 逗号分隔；为空则关闭认证。支持 key:tenant 绑定（key 仅限指定租户）
+ALLOW_UNBOUND_KEY=false     # 裸 key（无 :tenant）默认拒绝；置 true 才放行（兼容旧模式）
+EXPOSE_DOCS=true            # 是否暴露 /docs /redoc /openapi.json；生产建议 false
 ```
 
 ## API
@@ -65,20 +144,28 @@ API_KEYS=                   # 逗号分隔；为空则关闭认证
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | 健康检查（免认证） |
+| GET | `/health` | 健康检查（liveness，免认证） |
+| GET | `/health/ready` | 就绪探活（探测 store/llm，不就绪 503） |
 | POST | `/agents` | 创建 agent（name + system_prompt + tools + skill_ids + model） |
 | GET | `/agents` | 列出当前租户的 agents |
 | GET | `/agents/{id}` | 查询 agent 配置 |
+| DELETE | `/agents/{id}` | 删除 agent（幂等 204） |
+| GET | `/tools` | 列出内置工具（只读） |
+| GET/POST/GET/PUT/DELETE | `/mcp-servers[/{id}]` | MCP server 资源 CRUD（多 agent 引用，集中管理 token） |
+| GET/POST/GET/PUT/DELETE | `/webhook-tools[/{id}]` | webhook 工具资源 CRUD（HTTP 接口包装为工具） |
 | POST | `/agents/{id}/runs` | 提交单 agent 任务（`mode=sync\|async`） |
+| POST | `/agents/{id}/runs/stream` | 流式执行（SSE 逐 token 推送） |
 | POST | `/teams/runs` | supervisor 协作（supervisor + workers） |
 | POST | `/orchestration/pipeline` | 串行链式编排（agent_ids） |
 | POST | `/orchestration/fanout` | 并行聚合编排（agent_ids） |
 | GET | `/skills` | 列出当前租户 skills（含代码内置） |
 | POST | `/skills` | 创建动态 skill |
 | GET | `/skills/{id}` | 查询 skill |
-| PUT | `/skills/{id}` | 更新动态 skill |
-| DELETE | `/skills/{id}` | 删除动态 skill |
-| GET | `/runs/{id}` | 查询运行状态与步骤 |
+| PUT | `/skills/{id}` | 更新动态 skill（内置不可改） |
+| DELETE | `/skills/{id}` | 删除动态 skill（内置不可删） |
+| GET | `/runs` | 列出当前租户的 runs |
+| GET | `/runs/{run_id}` | 查询运行状态与步骤 |
+| POST | `/runs/{run_id}/cancel` | 取消运行中任务（已终态 409） |
 | GET | `/ui` | 内置 Web 控制台 |
 
 ## Skill
@@ -103,7 +190,7 @@ class DataAnalysisSkill(Skill):
     name = "Data Analysis"
     description = "Analyze data using calculator and echo tools."
     tools = ["calculator", "echo"]
-    prompt_fragment = "You are a data analysis assistant."
+    prompt_fragment = "You are a data analysis assistant. Use calculator for computations."
     params = {"default_lang": "zh"}
 ```
 
@@ -125,7 +212,7 @@ LangGraph ReAct Agent（单 agent / supervisor / pipeline / fan-out）
 
 | 抽象 | 当前实现 | 生产升级方向 |
 |---|---|---|
-| `LLMProvider` | MockLLM / OpenAILLM / AnthropicLLM / OpenAICompatible | 本地模型、更多 provider |
+| `LLMProvider` | MockChatModel / ChatOpenAI / ChatAnthropic / OpenAI 兼容网关 | 本地模型、更多 provider |
 | `Store` | InMemoryStore / SQLiteStore / PostgresStore | - |
 | `Executor` | InMemoryExecutor（asyncio） | ArqExecutor + Redis（跨进程可恢复） |
 | `Checkpointer` | MemorySaver | PostgresSaver（任务可恢复） |
@@ -137,7 +224,9 @@ LangGraph ReAct Agent（单 agent / supervisor / pipeline / fan-out）
 uv run pytest -v
 ```
 
-覆盖 **44 项**：健康检查、Agent CRUD、租户隔离、认证、同步/异步闭环、SQLite 持久化（重启不丢）、supervisor / pipeline / fan-out 协作、多 LLM provider、存储后端配置、skill 加载与 namespace 隔离、动态 skill 实时生效、子工作流工具生成。
+覆盖：健康检查、Agent CRUD、租户隔离、认证、同步/异步闭环、executor 背压与优雅关闭、SQLite 持久化（重启不丢）、supervisor / pipeline / fan-out 协作、多 LLM provider、存储后端配置、skill 加载与 namespace 隔离、动态 skill 实时生效、子工作流工具生成、演示数据播种（幂等 + 租户隔离）、输入校验与多租户越权防御。运行 `uv run pytest -v` 查看全部用例。
+
+**CI 质量门禁**：ruff（lint + format）+ **mypy 类型检查**（src 全量）+ **覆盖率 ≥ 85%**（当前 90%）+ **Postgres 后端方言无关性验证**（postgres service job）。
 
 ## 项目结构
 
@@ -145,23 +234,23 @@ uv run pytest -v
 src/symphony/
 ├── main.py            # FastAPI 装配 + 认证中间件 + lifespan
 ├── config.py          # pydantic-settings
-├── api/               # schemas / deps / routes(agents, runs, teams, orchestration, skills, ui)
-├── core/              # agent / tools / llm / executor / team / orchestration / skill_loader / skills
+├── utils.py           # 通用工具（utc_now / uuid_hex / slugify / BUILTIN_TENANT / RunMode）
+├── api/               # schemas / deps / routes(agents, runs, teams, orchestration, skills, tools, mcp_servers, webhook_tools, ui)
+├── core/              # agent / tools / llm / executor / team / orchestration / skill_loader / skills / seed
 ├── models/            # AgentConfig / Run / RunStep / SkillConfig / SkillWorkflow
-├── store/             # Store Protocol + InMemory / SQLite / Postgres
-└── tenants/           # 多租户上下文（ContextVar）
+└── store/             # Store Protocol + InMemory / SQLite / Postgres
 ```
 
 ## 设计取舍
 
-- **零外部服务默认**：默认内存 + mock，`uv run` 即跑通；持久化用 SQLite（文件级）；Postgres 为可选生产后端（需服务）。
+- **零外部服务默认**：默认 SQLite + mock，`uv run` 即跑通且重启不丢数据；Postgres 为可选生产后端（需服务）。
 - **零配置可跑**：含工具调用、supervisor / pipeline / fan-out 协作、skill 挂载的完整演示，无需任何 key 或外部服务。
 - **Postgres 复用 SQLite 逻辑**：`PostgresStore` 继承 `SQLiteStore`，仅重写连接构造（SQLAlchemy 方言无关）；JSON 以 Text+序列化存储，两端通用。
 - **YAGNI**：未引入 langchain 全包（`create_react_agent` 用 langgraph.prebuilt，V2.0 前迁移）；ArqExecutor / PostgresSaver 需对应外部服务，未实现（InMemoryExecutor 单机生产可用）。
 
 ## 贡献
 
-欢迎贡献！请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎贡献！请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，安全漏洞报告见 [SECURITY.md](SECURITY.md)。
 
 ## 许可证
 

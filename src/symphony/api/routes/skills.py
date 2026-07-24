@@ -41,12 +41,17 @@ async def get_skill(skill_id: str, tenant: TenantDep, store: StoreDep) -> SkillR
 async def update_skill(
     skill_id: str, req: CreateSkillRequest, tenant: TenantDep, store: StoreDep
 ) -> SkillResponse:
+    # 代码内置 skill 禁止修改（与 delete 一致，403 而非 404：明示"禁止"语义）
+    if skill_id in BUILTIN_SKILLS:
+        raise HTTPException(status_code=403, detail="cannot modify builtin skill")
     existing = await store.get_skill(tenant, skill_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="skill not found")
-    update_data = req.model_dump()
-    # namespace 留空时保留原值，避免被清空
-    if not update_data.get("namespace"):
+    # PATCH 语义：仅更新显式提供的字段，未指定字段（workflow/tools/prompt_fragment 等）保留原值，
+    # 避免用 model_dump() 含全部默认值覆写导致静默数据丢失
+    update_data = req.model_dump(exclude_unset=True)
+    # namespace 显式留空时保留原值
+    if "namespace" in update_data and not update_data["namespace"]:
         update_data["namespace"] = existing.namespace
     updated = existing.model_copy(update=update_data)
     updated.id = skill_id

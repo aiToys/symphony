@@ -1,21 +1,13 @@
 """multi-agent supervisor 协作测试。"""
 
 from fastapi.testclient import TestClient
-
-
-def _create_agent(client: TestClient, tenant_headers, name: str) -> str:
-    resp = client.post(
-        "/agents",
-        json={"name": name, "model": "mock", "tools": ["calculator", "echo"]},
-        headers=tenant_headers,
-    )
-    return resp.json()["id"]
+from helpers import create_agent
 
 
 def test_team_supervisor_delegates_to_worker(client: TestClient, tenant_headers):
     """supervisor 委派子任务给 worker 并汇总（mock 闭环）。"""
-    worker_id = _create_agent(client, tenant_headers, "math_worker")
-    supervisor_id = _create_agent(client, tenant_headers, "supervisor")
+    worker_id = create_agent(client, tenant_headers, "math_worker")
+    supervisor_id = create_agent(client, tenant_headers, "supervisor")
 
     resp = client.post(
         "/teams/runs",
@@ -40,7 +32,7 @@ def test_team_supervisor_delegates_to_worker(client: TestClient, tenant_headers)
 
 
 def test_team_missing_worker_returns_404(client: TestClient, tenant_headers):
-    supervisor_id = _create_agent(client, tenant_headers, "supervisor")
+    supervisor_id = create_agent(client, tenant_headers, "supervisor")
     resp = client.post(
         "/teams/runs",
         json={

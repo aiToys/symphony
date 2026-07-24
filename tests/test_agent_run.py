@@ -8,8 +8,11 @@ from fastapi.testclient import TestClient
 def test_health(client: TestClient):
     resp = client.get("/health")
     assert resp.status_code == 200
-    assert resp.json()["status"] == "ok"
-    assert resp.json()["llm_mode"] == "mock"
+    body = resp.json()
+    # 健康检查字段完备即可，具体取值随 .env 配置变化（mock/真实 LLM 均合法）
+    assert body["status"] == "ok"
+    assert body["llm_mode"] in {"mock", "openai", "anthropic", "openai_compatible"}
+    assert "storage" in body and "auth_enabled" in body
 
 
 def test_create_and_get_agent(client: TestClient, tenant_headers):
@@ -63,10 +66,10 @@ def test_sync_run_completes_mock_loop(client: TestClient, tenant_headers):
     run = resp.json()
     assert run["status"] == "completed", run
 
-    # mock 第一步调用 calculator(2,3,add)，应有 tool 步骤且结果为 5
+    # mock 按 calculator schema 自动生成参数 a=1,b=1,op=add，结果为 2.0
     tool_steps = [s for s in run["steps"] if s["role"] == "tool"]
     assert len(tool_steps) >= 1
-    assert "5" in tool_steps[0]["content"]
+    assert tool_steps[0]["content"] == "2.0"
 
     # 应有 ai 决策步骤（含 tool_calls）
     ai_steps = [s for s in run["steps"] if s["role"] == "ai"]

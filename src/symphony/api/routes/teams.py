@@ -32,16 +32,12 @@ async def create_team_run(
             raise HTTPException(status_code=404, detail=f"worker agent not found: {wid}")
         workers.append(w)
 
-    run = Run(tenant_id=tenant, agent_id=req.supervisor_id, input=req.input)
+    run = Run(tenant_id=tenant, agent_id=req.supervisor_id, input=req.input, kind="team")
     await store.save_run(run)
 
     async def execute():
         team = await build_team(supervisor, workers, store)
         return await run_team(team, run.input, run.id)
 
-    if req.mode == "sync":
-        updated = await executor.execute_sync(run, execute)
-        return RunResponse.from_run(updated)
-
-    await executor.submit(run, execute)
-    return RunResponse.from_run(run)
+    updated = await executor.dispatch(run, execute, req.mode)
+    return RunResponse.from_run(updated)

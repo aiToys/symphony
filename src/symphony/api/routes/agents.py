@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException, status
 
 from symphony.api.deps import StoreDep, TenantDep
-from symphony.api.schemas import AgentResponse, CreateAgentRequest
+from symphony.api.schemas import AgentResponse, CreateAgentRequest, build_resource
 from symphony.models.agent import AgentConfig
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -13,14 +13,7 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 async def create_agent(
     req: CreateAgentRequest, tenant: TenantDep, store: StoreDep
 ) -> AgentResponse:
-    agent = AgentConfig(
-        tenant_id=tenant,
-        name=req.name,
-        system_prompt=req.system_prompt,
-        tools=req.tools,
-        skill_ids=req.skill_ids,
-        model=req.model,
-    )
+    agent = build_resource(req, AgentConfig, tenant, None)
     await store.save_agent(agent)
     return AgentResponse.from_agent(agent)
 
@@ -37,3 +30,21 @@ async def get_agent(agent_id: str, tenant: TenantDep, store: StoreDep) -> AgentR
     if agent is None:
         raise HTTPException(status_code=404, detail="agent not found")
     return AgentResponse.from_agent(agent)
+
+
+@router.put("/{agent_id}", response_model=AgentResponse)
+async def update_agent(
+    agent_id: str, req: CreateAgentRequest, tenant: TenantDep, store: StoreDep
+) -> AgentResponse:
+    existing = await store.get_agent(tenant, agent_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="agent not found")
+    updated = build_resource(req, AgentConfig, tenant, existing)
+    await store.save_agent(updated)
+    return AgentResponse.from_agent(updated)
+
+
+@router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_agent(agent_id: str, tenant: TenantDep, store: StoreDep) -> None:
+    # 跨租户/不存在均返回 204（避免探测租户内资源存在性）
+    await store.delete_agent(tenant, agent_id)

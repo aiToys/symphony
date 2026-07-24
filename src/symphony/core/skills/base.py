@@ -3,6 +3,7 @@
 from typing import Any
 
 from symphony.models.skill import SkillConfig, SkillWorkflow
+from symphony.utils import BUILTIN_TENANT, slugify
 
 
 class Skill:
@@ -28,10 +29,10 @@ class Skill:
         """子类通常无需重写；类属性即配置。"""
 
     def to_config(self) -> SkillConfig:
-        namespace = self.namespace or self.name.lower().replace(" ", "_").replace("-", "_")
+        namespace = self.namespace or slugify(self.name)
         return SkillConfig(
             id=namespace,
-            tenant_id="_builtin",
+            tenant_id=BUILTIN_TENANT,
             name=self.name,
             description=self.description,
             namespace=namespace,

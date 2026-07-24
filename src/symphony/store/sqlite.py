@@ -5,102 +5,218 @@
 """
 
 import json
+from datetime import datetime
+from typing import Literal, cast
 
-from sqlalchemy import Column, DateTime, Integer, String, Text, or_, select
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, event, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from symphony.models.agent import AgentConfig, Run, RunStatus, RunStep
+from symphony.models.agent import (
+    AgentConfig,
+    MCPServerSpec,
+    Run,
+    RunStatus,
+    RunStep,
+    WebhookToolSpec,
+)
 from symphony.models.skill import SkillConfig, SkillWorkflow
+from symphony.models.tenant import Tenant, TenantStatus
 
 
 class Base(DeclarativeBase):
     pass
 
 
+def _set_sqlite_pragmas(dbapi_conn, _connection_record) -> None:
+    """每个新连接设置 WAL 与忙等待，提升并发写性能（仅 sqlite 生效）。"""
+    cursor = dbapi_conn.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA synchronous=NORMAL")
+    cursor.execute("PRAGMA busy_timeout=30000")
+    cursor.close()
+
+
 class AgentRow(Base):
-    """Agent 配置表。"""
+    """Agent 配置表。
+
+    复合主键 (tenant_id, id)：不同租户可复用同一 agent id，DB 层强制隔离，
+    防止单列主键下的跨租户 ID 占用（DoS）。
+    """
 
     __tablename__ = "agents"
 
-    id = Column(String, primary_key=True)
-    tenant_id = Column(String, index=True, nullable=False)
-    name = Column(String, nullable=False)
-    system_prompt = Column(Text, nullable=False)
-    tools = Column(Text, nullable=False, default="[]")  # JSON 序列化
-    model = Column(String, nullable=False, default="mock")
-    created_at = Column(DateTime, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    tools: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # JSON 序列化
+    # Skill ID 列表（引用 skill 资源）
+    skill_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # JSON 序列化
+    # 引用 mcp_servers / webhook_tools 资源 ID（独立表存储，agent 仅持引用，避免重复配置）
+    mcp_server_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # JSON 序列化
+    webhook_tool_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # JSON 序列化
+    model: Mapped[str] = mapped_column(String, nullable=False, default="mock")
+    model_params: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class RunRow(Base):
-    """运行记录表。"""
+    """运行记录表（复合主键 (tenant_id, id)）。"""
 
     __tablename__ = "runs"
 
-    id = Column(String, primary_key=True)
-    tenant_id = Column(String, index=True, nullable=False)
-    agent_id = Column(String, index=True, nullable=False)
-    input = Column(Text, nullable=False)
-    output = Column(Text, nullable=False, default="")
-    status = Column(String, nullable=False, default="queued")
-    steps = Column(Text, nullable=False, default="[]")  # JSON 序列化
-    error = Column(Text, nullable=True)
-    created_at = Column(DateTime, nullable=False)
-    started_at = Column(DateTime, nullable=True)
-    finished_at = Column(DateTime, nullable=True)
+    tenant_id: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(String, index=True, nullable=False)
+    input: Mapped[str] = mapped_column(Text, nullable=False)
+    output: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String, nullable=False, default="queued")
+    steps: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # JSON 序列化
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    thread_id: Mapped[str] = mapped_column(String, nullable=False, default="")
+    token_usage: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON 序列化
+    kind: Mapped[str] = mapped_column(String, nullable=False, default="single")
 
 
 class SkillRow(Base):
-    """Skill 配置表。"""
+    """Skill 配置表（复合主键 (tenant_id, id)）。"""
 
     __tablename__ = "skills"
 
-    id = Column(String, primary_key=True)
-    tenant_id = Column(String, index=True, nullable=False)
-    name = Column(String, nullable=False)
-    description = Column(Text, nullable=False, default="")
-    namespace = Column(String, nullable=False)
-    priority = Column(Integer, nullable=False, default=0)
-    tools = Column(Text, nullable=False, default="[]")
-    prompt_fragment = Column(Text, nullable=False, default="")
-    params = Column(Text, nullable=False, default="{}")
-    workflow = Column(Text, nullable=True)
-    builtin = Column(String, nullable=False, default="false")  # sqlite 无 bool
-    source = Column(Text, nullable=True)
-    created_at = Column(DateTime, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    namespace: Mapped[str] = mapped_column(String, nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tools: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    prompt_fragment: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    params: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    workflow: Mapped[str | None] = mapped_column(Text, nullable=True)
+    builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class McpServerRow(Base):
+    """MCP server 资源表（复合主键 (tenant_id, id)）。
+
+    独立存储：多 agent 经 AgentConfig.mcp_server_ids 引用同一 server，
+    集中管理 url/headers（含 token），轮换一处生效。
+    """
+
+    __tablename__ = "mcp_servers"
+
+    tenant_id: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    transport: Mapped[str] = mapped_column(String, nullable=False, default="streamable_http")
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    headers: Mapped[str] = mapped_column(Text, nullable=False, default="{}")  # JSON 序列化
+    timeout: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class WebhookToolRow(Base):
+    """Webhook 工具资源表（复合主键 (tenant_id, id)）。
+
+    独立存储：把业务 HTTP 接口包装成可复用工具，多 agent 引用。
+    """
+
+    __tablename__ = "webhook_tools"
+
+    tenant_id: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    method: Mapped[str] = mapped_column(String, nullable=False, default="POST")
+    params: Mapped[str] = mapped_column(Text, nullable=False, default="{}")  # JSON 序列化
+    headers: Mapped[str] = mapped_column(Text, nullable=False, default="{}")  # JSON 序列化
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class TenantRow(Base):
+    """租户表（顶层治理实体，单列主键 id——无 tenant_id 隔离列）。"""
+
+    __tablename__ = "tenants"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class SQLiteStore:
     """SQLite 异步存储。首次使用前需调用 init() 建表。"""
 
     def __init__(self, path: str = "symphony.db") -> None:
-        self._engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+        # WAL + busy_timeout 提升高并发写性能与可靠性（默认 rollback journal 写时全库锁）
+        self._engine = create_async_engine(
+            f"sqlite+aiosqlite:///{path}",
+            connect_args={"timeout": 30},
+        )
+        event.listens_for(self._engine.sync_engine, "connect")(_set_sqlite_pragmas)
         self._sessionmaker = async_sessionmaker(self._engine, expire_on_commit=False)
         self._initialized = False
 
     async def init(self) -> None:
-        """建表（幂等）。"""
+        """建表（幂等）+ 旧库列迁移。
+
+        create_all 仅 CREATE 不存在的新表/列，对已存在的 agents 表不会补
+        mcp_server_ids/webhook_tool_ids 列（旧库升级会 AttributeError），
+        故建表后对 agents 表幂等 ALTER ADD COLUMN。
+        """
         if self._initialized:
             return
         async with self._engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await self._migrate_agent_columns(conn)
         self._initialized = True
+
+    async def _migrate_agent_columns(self, conn) -> None:
+        """幂等补齐 agents 表引用列（旧库 custom_tools/mcp_servers 被引用列替代）。
+
+        跨方言：用 inspector.get_columns 检测列存在性（sqlite/postgres 通用）。
+        """
+
+        def _agent_columns(sync_conn) -> set[str]:
+            from sqlalchemy import inspect
+
+            try:
+                return {c["name"] for c in inspect(sync_conn).get_columns("agents")}
+            except Exception:
+                return set()
+
+        existing = await conn.run_sync(_agent_columns)
+        for col, default in [
+            ("skill_ids", "'[]'"),
+            ("mcp_server_ids", "'[]'"),
+            ("webhook_tool_ids", "'[]'"),
+        ]:
+            if col not in existing:
+                await conn.execute(
+                    text(f"ALTER TABLE agents ADD COLUMN {col} TEXT NOT NULL DEFAULT {default}")
+                )
 
     async def dispose(self) -> None:
         """释放数据库连接（优雅关闭，测试与生产均用）。"""
         await self._engine.dispose()
 
     async def save_agent(self, agent: AgentConfig) -> None:
+        # 复合主键 (tenant_id, id)：不同租户互不冲突，无需跨租户校验
         async with self._sessionmaker() as session:
             await session.merge(_agent_to_row(agent))
             await session.commit()
 
     async def get_agent(self, tenant_id: str, agent_id: str) -> AgentConfig | None:
         async with self._sessionmaker() as session:
-            row = await session.get(AgentRow, agent_id)
-            if row is None or row.tenant_id != tenant_id:
-                return None
-            return _agent_from_row(row)
+            row = await session.get(AgentRow, (tenant_id, agent_id))
+            return _agent_from_row(row) if row is not None else None
 
     async def list_agents(self, tenant_id: str) -> list[AgentConfig]:
         async with self._sessionmaker() as session:
@@ -111,13 +227,34 @@ class SQLiteStore:
             )
             return [_agent_from_row(r) for r in rows]
 
-    async def list_runs(self, tenant_id: str) -> list[Run]:
+    async def delete_agent(self, tenant_id: str, agent_id: str) -> None:
         async with self._sessionmaker() as session:
-            rows = (
-                (await session.execute(select(RunRow).where(RunRow.tenant_id == tenant_id)))
-                .scalars()
-                .all()
-            )
+            row = await session.get(AgentRow, (tenant_id, agent_id))
+            if row is None:
+                return
+            await session.delete(row)
+            await session.commit()
+
+    async def list_runs(
+        self,
+        tenant_id: str,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        agent_id: str | None = None,
+        thread_id: str | None = None,
+    ) -> list[Run]:
+        async with self._sessionmaker() as session:
+            stmt = select(RunRow).where(RunRow.tenant_id == tenant_id)
+            if agent_id is not None:
+                stmt = stmt.where(RunRow.agent_id == agent_id)
+            if thread_id is not None:
+                stmt = stmt.where(RunRow.thread_id == thread_id)
+            stmt = stmt.order_by(RunRow.created_at.desc())
+            if limit is not None:
+                stmt = stmt.limit(limit)
+            stmt = stmt.offset(offset)
+            rows = (await session.execute(stmt)).scalars().all()
             return [_run_from_row(r) for r in rows]
 
     async def save_run(self, run: Run) -> None:
@@ -127,10 +264,8 @@ class SQLiteStore:
 
     async def get_run(self, tenant_id: str, run_id: str) -> Run | None:
         async with self._sessionmaker() as session:
-            row = await session.get(RunRow, run_id)
-            if row is None or row.tenant_id != tenant_id:
-                return None
-            return _run_from_row(row)
+            row = await session.get(RunRow, (tenant_id, run_id))
+            return _run_from_row(row) if row is not None else None
 
     async def update_run(
         self,
@@ -143,10 +278,11 @@ class SQLiteStore:
         error: str | None = None,
         started_at=None,
         finished_at=None,
+        token_usage: dict[str, int] | None = None,
     ) -> None:
         async with self._sessionmaker() as session:
-            row = await session.get(RunRow, run_id)
-            if row is None or row.tenant_id != tenant_id:
+            row = await session.get(RunRow, (tenant_id, run_id))
+            if row is None:
                 return
             row.status = status.value
             if output is not None:
@@ -159,7 +295,63 @@ class SQLiteStore:
                 row.started_at = started_at
             if finished_at is not None:
                 row.finished_at = finished_at
+            if token_usage is not None:
+                row.token_usage = json.dumps(token_usage)
             await session.commit()
+
+    async def cancel_run_if_active(self, tenant_id: str, run_id: str) -> bool:
+        """CAS 取消：SQL 层原子检查非终态再更新，消除 TOCTOU 竞态。"""
+        from sqlalchemy import update as _update
+
+        from symphony.utils import utc_now
+
+        async with self._sessionmaker() as session:
+            result = await session.execute(
+                _update(RunRow)
+                .where(
+                    RunRow.tenant_id == tenant_id,
+                    RunRow.id == run_id,
+                    RunRow.status.not_in(
+                        [
+                            RunStatus.COMPLETED.value,
+                            RunStatus.FAILED.value,
+                            RunStatus.CANCELLED.value,
+                        ]
+                    ),
+                )
+                .values(status=RunStatus.CANCELLED.value, finished_at=utc_now())
+            )
+            await session.commit()
+            return (getattr(result, "rowcount", 0) or 0) > 0
+
+    async def delete_old_runs(self, before: datetime) -> int:
+        """删除 finished_at 早于 before 的终态 run（跨租户，仅终态安全）。"""
+        from sqlalchemy import delete as _delete
+
+        async with self._sessionmaker() as session:
+            result = await session.execute(
+                _delete(RunRow).where(
+                    RunRow.finished_at < before,
+                    RunRow.status.in_(
+                        [
+                            RunStatus.COMPLETED.value,
+                            RunStatus.FAILED.value,
+                            RunStatus.CANCELLED.value,
+                        ]
+                    ),
+                )
+            )
+            await session.commit()
+            return getattr(result, "rowcount", 0) or 0
+
+    async def count_runs_by_status(self) -> dict[str, int]:
+        from sqlalchemy import func as _func
+
+        async with self._sessionmaker() as session:
+            rows = (
+                await session.execute(select(RunRow.status, _func.count()).group_by(RunRow.status))
+            ).all()
+            return {row[0]: row[1] for row in rows}
 
     async def save_skill(self, skill: SkillConfig) -> None:
         async with self._sessionmaker() as session:
@@ -168,24 +360,13 @@ class SQLiteStore:
 
     async def get_skill(self, tenant_id: str, skill_id: str) -> SkillConfig | None:
         async with self._sessionmaker() as session:
-            row = await session.get(SkillRow, skill_id)
-            if row is None or (row.tenant_id != tenant_id and row.tenant_id != "_builtin"):
-                return None
-            return _skill_from_row(row)
+            row = await session.get(SkillRow, (tenant_id, skill_id))
+            return _skill_from_row(row) if row is not None else None
 
     async def list_skills(self, tenant_id: str) -> list[SkillConfig]:
         async with self._sessionmaker() as session:
             rows = (
-                (
-                    await session.execute(
-                        select(SkillRow).where(
-                            or_(
-                                SkillRow.tenant_id == tenant_id,
-                                SkillRow.tenant_id == "_builtin",
-                            )
-                        )
-                    )
-                )
+                (await session.execute(select(SkillRow).where(SkillRow.tenant_id == tenant_id)))
                 .scalars()
                 .all()
             )
@@ -193,11 +374,98 @@ class SQLiteStore:
 
     async def delete_skill(self, tenant_id: str, skill_id: str) -> None:
         async with self._sessionmaker() as session:
-            row = await session.get(SkillRow, skill_id)
-            if row is None or row.tenant_id != tenant_id:
+            row = await session.get(SkillRow, (tenant_id, skill_id))
+            if row is None:
                 return
             await session.delete(row)
             await session.commit()
+
+    # ---- MCP server CRUD ----
+    async def save_mcp_server(self, server: MCPServerSpec) -> None:
+        async with self._sessionmaker() as session:
+            await session.merge(_mcp_server_to_row(server))
+            await session.commit()
+
+    async def get_mcp_server(self, tenant_id: str, server_id: str) -> MCPServerSpec | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(McpServerRow, (tenant_id, server_id))
+            return _mcp_server_from_row(row) if row is not None else None
+
+    async def list_mcp_servers(self, tenant_id: str) -> list[MCPServerSpec]:
+        async with self._sessionmaker() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(McpServerRow).where(McpServerRow.tenant_id == tenant_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return [_mcp_server_from_row(r) for r in rows]
+
+    async def delete_mcp_server(self, tenant_id: str, server_id: str) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(McpServerRow, (tenant_id, server_id))
+            if row is None:
+                return
+            await session.delete(row)
+            await session.commit()
+
+    # ---- Webhook tool CRUD ----
+    async def save_webhook_tool(self, tool: WebhookToolSpec) -> None:
+        async with self._sessionmaker() as session:
+            await session.merge(_webhook_tool_to_row(tool))
+            await session.commit()
+
+    async def get_webhook_tool(self, tenant_id: str, tool_id: str) -> WebhookToolSpec | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(WebhookToolRow, (tenant_id, tool_id))
+            return _webhook_tool_from_row(row) if row is not None else None
+
+    async def list_webhook_tools(self, tenant_id: str) -> list[WebhookToolSpec]:
+        async with self._sessionmaker() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(WebhookToolRow).where(WebhookToolRow.tenant_id == tenant_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return [_webhook_tool_from_row(r) for r in rows]
+
+    async def delete_webhook_tool(self, tenant_id: str, tool_id: str) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(WebhookToolRow, (tenant_id, tool_id))
+            if row is None:
+                return
+            await session.delete(row)
+            await session.commit()
+
+    # ---- 租户（顶层实体，单列主键 id，无 tenant_id 隔离）----
+    async def save_tenant(self, tenant: Tenant) -> None:
+        async with self._sessionmaker() as session:
+            await session.merge(
+                TenantRow(
+                    id=tenant.id,
+                    name=tenant.name,
+                    status=tenant.status.value,
+                    created_at=tenant.created_at,
+                )
+            )
+            await session.commit()
+
+    async def get_tenant(self, tenant_id: str) -> Tenant | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(TenantRow, tenant_id)
+            return _tenant_from_row(row) if row is not None else None
+
+    async def list_tenants(self) -> list[Tenant]:
+        async with self._sessionmaker() as session:
+            rows = (await session.scalars(select(TenantRow))).all()
+            return [_tenant_from_row(r) for r in rows]
 
 
 class PostgresStore(SQLiteStore):
@@ -221,7 +489,11 @@ def _agent_to_row(agent: AgentConfig) -> AgentRow:
         name=agent.name,
         system_prompt=agent.system_prompt,
         tools=json.dumps(agent.tools),
+        skill_ids=json.dumps(agent.skill_ids),
+        mcp_server_ids=json.dumps(agent.mcp_server_ids),
+        webhook_tool_ids=json.dumps(agent.webhook_tool_ids),
         model=agent.model,
+        model_params=json.dumps(agent.model_params),
         created_at=agent.created_at,
     )
 
@@ -233,7 +505,11 @@ def _agent_from_row(row: AgentRow) -> AgentConfig:
         name=row.name,
         system_prompt=row.system_prompt,
         tools=json.loads(row.tools or "[]"),
+        skill_ids=json.loads(row.skill_ids or "[]"),
+        mcp_server_ids=json.loads(row.mcp_server_ids or "[]"),
+        webhook_tool_ids=json.loads(row.webhook_tool_ids or "[]"),
         model=row.model,
+        model_params=json.loads(row.model_params or "{}"),
         created_at=row.created_at,
     )
 
@@ -251,6 +527,9 @@ def _run_to_row(run: Run) -> RunRow:
         created_at=run.created_at,
         started_at=run.started_at,
         finished_at=run.finished_at,
+        thread_id=run.thread_id,
+        token_usage=json.dumps(run.token_usage) if run.token_usage is not None else None,
+        kind=run.kind,
     )
 
 
@@ -267,6 +546,9 @@ def _run_from_row(row: RunRow) -> Run:
         created_at=row.created_at,
         started_at=row.started_at,
         finished_at=row.finished_at,
+        thread_id=row.thread_id,
+        token_usage=json.loads(row.token_usage) if row.token_usage else None,
+        kind=row.kind,
     )
 
 
@@ -282,7 +564,7 @@ def _skill_to_row(skill: SkillConfig) -> SkillRow:
         prompt_fragment=skill.prompt_fragment,
         params=json.dumps(skill.params),
         workflow=json.dumps(skill.workflow.model_dump()) if skill.workflow else None,
-        builtin="true" if skill.builtin else "false",
+        builtin=skill.builtin,
         source=skill.source,
         created_at=skill.created_at,
     )
@@ -300,7 +582,70 @@ def _skill_from_row(row: SkillRow) -> SkillConfig:
         prompt_fragment=row.prompt_fragment,
         params=json.loads(row.params or "{}"),
         workflow=SkillWorkflow(**json.loads(row.workflow)) if row.workflow else None,
-        builtin=row.builtin == "true",
+        builtin=bool(row.builtin),
         source=row.source,
+        created_at=row.created_at,
+    )
+
+
+def _mcp_server_to_row(server: MCPServerSpec) -> McpServerRow:
+    return McpServerRow(
+        id=server.id,
+        tenant_id=server.tenant_id,
+        name=server.name,
+        transport=server.transport,
+        url=server.url,
+        headers=json.dumps(server.headers),
+        timeout=server.timeout,
+        created_at=server.created_at,
+    )
+
+
+def _mcp_server_from_row(row: McpServerRow) -> MCPServerSpec:
+    return MCPServerSpec(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        name=row.name,
+        transport=cast(Literal["streamable_http", "sse"], row.transport),
+        url=row.url,
+        headers=json.loads(row.headers or "{}"),
+        timeout=row.timeout,
+        created_at=row.created_at,
+    )
+
+
+def _webhook_tool_to_row(tool: WebhookToolSpec) -> WebhookToolRow:
+    return WebhookToolRow(
+        id=tool.id,
+        tenant_id=tool.tenant_id,
+        name=tool.name,
+        description=tool.description,
+        url=tool.url,
+        method=tool.method,
+        params=json.dumps(tool.params),
+        headers=json.dumps(tool.headers),
+        created_at=tool.created_at,
+    )
+
+
+def _webhook_tool_from_row(row: WebhookToolRow) -> WebhookToolSpec:
+    return WebhookToolSpec(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        name=row.name,
+        description=row.description,
+        url=row.url,
+        method=cast(Literal["GET", "POST"], row.method),
+        params=json.loads(row.params or "{}"),
+        headers=json.loads(row.headers or "{}"),
+        created_at=row.created_at,
+    )
+
+
+def _tenant_from_row(row: TenantRow) -> Tenant:
+    return Tenant(
+        id=row.id,
+        name=row.name,
+        status=TenantStatus(row.status),
         created_at=row.created_at,
     )

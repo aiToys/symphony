@@ -22,15 +22,33 @@ htmlcov/
 .ruff_cache/
 
 # Runtime data
-*.db
-*.db-journal
 *.log
 
-# Env / editor
+# Env / editor（.env.example 保留入库作为模板）
 .env
+.env.*
+!.env.example
 .DS_Store
 .vscode/
+
+# SQLite 持久化文件（含 WAL/SHM 边车）
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# superpowers skill 工具的过程产物（plans/specs 由工具生成，非项目交付文档）
+docs/superpowers/
+.superpowers/
 .idea/
+.claude/
+
+# 工具产物 / 截图
+.playwright-mcp/
+e2e-*.png
+*-dashboard.png
+*-verified.png
+*-ui.png
 
 # OS
 Thumbs.db

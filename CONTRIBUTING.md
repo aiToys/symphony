@@ -12,7 +12,7 @@ cd symphony
 # 安装依赖（需要 uv: https://docs.astral.sh/uv/）
 uv sync
 
-# 启动开发服务（默认 mock LLM + 内存存储，零配置）
+# 启动开发服务（默认 mock LLM + SQLite 存储（重启不丢），零配置）
 uv run uvicorn symphony.main:app --reload
 ```
 
@@ -30,7 +30,7 @@ uv run uvicorn symphony.main:app --reload
    - `test:` 测试
    - `docs:` 文档
    - `chore:` 杂项
-4. **测试**：确保 `.venv/bin/pytest -q` 全部通过。
+4. **测试**：确保 `uv run pytest -q` 全部通过。
 5. **PR**：描述清楚动机、改动、测试方式。
 
 ## 代码规范
@@ -44,21 +44,21 @@ uv run uvicorn symphony.main:app --reload
 
 - **依赖倒置**：API 与 Core 只依赖 Protocol（`Store` / `Executor` / `LLMProvider`），不依赖具体实现。
 - **多租户**：所有持久化数据带 `tenant_id`，实现行级隔离。
-- **零配置可跑**：默认 mock LLM + 内存存储，`uv run` 即跑通完整闭环。
+- **零配置可跑**：默认 mock LLM + SQLite 存储，`uv run` 即跑通完整闭环（重启数据不丢）。
 - **新增 Provider/Store**：实现对应 Protocol 即可，上层零改动。
 
 ## 测试
 
 ```bash
 # 全部测试
-.venv/bin/pytest -v
+uv run pytest -v
 
 # 单个测试
-.venv/bin/pytest tests/test_skills.py -v
+uv run pytest tests/test_skills.py -v
 
-# 覆盖：44 项，含 health、agent CRUD、租户隔离、认证、sync/async 闭环、
+# 覆盖：health、agent CRUD、租户隔离、认证、sync/async 闭环、executor 背压与优雅关闭、
 # SQLite 持久化、supervisor/pipeline/fan-out 协作、skill 加载与 namespace 隔离、
-# 动态 skill 实时生效、多 LLM provider、存储后端配置。
+# 动态 skill 实时生效、多 LLM provider、存储后端配置、输入校验与多租户越权防御。
 ```
 
 ## 新增 Skill
@@ -80,7 +80,7 @@ class MySkill(Skill):
     params = {"key": "value"}
 ```
 
-启动时自动注册，所有租户可用（`tenant_id="_builtin"`）。
+启动时自动注册到内存注册表，所有租户可见。
 
 ### 动态 Skill
 

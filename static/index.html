@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Symphony · Agent 协作平台</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/app.css?v=12">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
 </head>
 <body>
@@ -14,13 +14,14 @@
       <span class="brand-mark">🎵</span>
       <span class="brand-name">Symphony</span>
     </div>
-    <nav class="nav">
-      <a class="nav-item active" data-route="dashboard"><span class="nav-ico">▦</span> Dashboard</a>
-      <a class="nav-item" data-route="agents"><span class="nav-ico">◍</span> Agents</a>
-      <a class="nav-item" data-route="skills"><span class="nav-ico">◈</span> Skills</a>
-      <a class="nav-item" data-route="runs"><span class="nav-ico">▹</span> Runs</a>
-      <a class="nav-item" data-route="collaborate"><span class="nav-ico">⇄</span> 协作</a>
-      <a class="nav-item" data-route="settings"><span class="nav-ico">⚙</span> 设置</a>
+    <nav class="nav" aria-label="主导航">
+      <a class="nav-item active" data-route="dashboard" href="#/dashboard" aria-current="page"><span class="nav-ico" aria-hidden="true">▦</span> Dashboard</a>
+      <a class="nav-item" data-route="agents" href="#/agents"><span class="nav-ico" aria-hidden="true">◍</span> Agents</a>
+      <a class="nav-item" data-route="skills" href="#/skills"><span class="nav-ico" aria-hidden="true">◈</span> Skills</a>
+      <a class="nav-item" data-route="tools" href="#/tools"><span class="nav-ico" aria-hidden="true">⛨</span> 工具</a>
+      <a class="nav-item" data-route="runs" href="#/runs"><span class="nav-ico" aria-hidden="true">▹</span> Runs</a>
+      <a class="nav-item" data-route="collaborate" href="#/collaborate"><span class="nav-ico" aria-hidden="true">⇄</span> 协作</a>
+      <a class="nav-item" data-route="settings" href="#/settings"><span class="nav-ico" aria-hidden="true">⚙</span> 设置</a>
     </nav>
     <div class="sidebar-foot">
       <div class="kv"><span>LLM</span><b id="sbLLM">—</b></div>
@@ -32,19 +33,21 @@
   <main class="main">
     <header class="topbar">
       <div class="topbar-left">
+        <button class="menu-toggle" id="menuToggle" aria-label="切换菜单">☰</button>
         <h1 id="pageTitle">Dashboard</h1>
         <span id="pageSub" class="page-sub"></span>
       </div>
       <div class="topbar-right">
         <label class="field-inline">
-          <span>Tenant</span>
-          <input id="tenantInput" placeholder="demo-tenant" autocomplete="off">
+          <span>租户</span>
+          <input id="tenantInput" list="tenantHistory" placeholder="demo-tenant" autocomplete="off" title="选择历史租户或输入新租户名">
+          <datalist id="tenantHistory"></datalist>
         </label>
         <label class="field-inline">
           <span>API Key</span>
           <input id="apikeyInput" placeholder="可选" type="password" autocomplete="off">
         </label>
-        <button class="btn btn-ghost" id="saveConfigBtn">保存配置</button>
+        <button class="btn btn-ghost" id="saveConfigBtn">切换租户</button>
       </div>
     </header>
     <section id="view" class="view"></section>
@@ -53,16 +56,16 @@
 
 <div id="toasts" class="toasts"></div>
 
-<div id="modal" class="modal-overlay hidden">
+<div id="modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div class="modal">
     <div class="modal-head">
       <h3 id="modalTitle"></h3>
-      <button class="icon-btn" id="modalClose" aria-label="关闭">×</button>
+      <button class="icon-btn" id="modalClose" aria-label="关闭弹窗">×</button>
     </div>
     <div class="modal-body" id="modalBody"></div>
   </div>
 </div>
 
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=12"></script>
 </body>
 </html>

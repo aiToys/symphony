@@ -31,20 +31,16 @@ async def create_pipeline_run(
     store: StoreDep,
     executor: ExecutorDep,
 ) -> RunResponse:
-    if len(req.agent_ids) < 2:
-        raise HTTPException(status_code=400, detail="pipeline requires at least 2 agents")
+    # agent_ids >= 2 已由 PipelineRequest schema 强制（422）
     configs = await _resolve_agents(tenant, req.agent_ids, store)
-    run = Run(tenant_id=tenant, agent_id="pipeline", input=req.input)
+    run = Run(tenant_id=tenant, agent_id="pipeline", input=req.input, kind="pipeline")
     await store.save_run(run)
 
     async def execute():
         return await run_pipeline(configs, run.input, run.id, store)
 
-    if req.mode == "sync":
-        updated = await executor.execute_sync(run, execute)
-        return RunResponse.from_run(updated)
-    await executor.submit(run, execute)
-    return RunResponse.from_run(run)
+    updated = await executor.dispatch(run, execute, req.mode)
+    return RunResponse.from_run(updated)
 
 
 @router.post(
@@ -58,17 +54,13 @@ async def create_fanout_run(
     store: StoreDep,
     executor: ExecutorDep,
 ) -> RunResponse:
-    if len(req.agent_ids) < 2:
-        raise HTTPException(status_code=400, detail="fanout requires at least 2 agents")
+    # agent_ids >= 2 已由 FanoutRequest schema 强制（422）
     configs = await _resolve_agents(tenant, req.agent_ids, store)
-    run = Run(tenant_id=tenant, agent_id="fanout", input=req.input)
+    run = Run(tenant_id=tenant, agent_id="fanout", input=req.input, kind="fanout")
     await store.save_run(run)
 
     async def execute():
         return await run_fanout(configs, run.input, run.id, store)
 
-    if req.mode == "sync":
-        updated = await executor.execute_sync(run, execute)
-        return RunResponse.from_run(updated)
-    await executor.submit(run, execute)
-    return RunResponse.from_run(run)
+    updated = await executor.dispatch(run, execute, req.mode)
+    return RunResponse.from_run(updated)

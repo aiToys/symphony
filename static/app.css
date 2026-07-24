@@ -216,15 +216,6 @@ input, textarea, select { font-family: inherit; font-size: 13px; color: var(--te
 .empty p { font-size: 13.5px; }
 .empty .sub { font-size: 12px; margin-top: 4px; }
 
-/* ---------- Tab ---------- */
-.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
-.tab {
-  padding: 9px 16px; font-size: 13px; font-weight: 600; color: var(--text-muted);
-  border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color .15s;
-}
-.tab:hover { color: var(--text-2); }
-.tab.active { color: var(--brand); border-bottom-color: var(--brand); }
-
 /* ---------- 选项卡（协作模式） ---------- */
 .mode-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
 .mode-card {
@@ -274,9 +265,62 @@ input, textarea, select { font-family: inherit; font-size: 13px; color: var(--te
 .spacer { flex: 1; }
 .muted { color: var(--text-muted); }
 .mono-sm { font-family: var(--mono); font-size: 11.5px; color: var(--text-muted); }
+/* 流式输出区：等宽、自动滚动、最大高度，逐 token 追加 */
+.stream-output {
+  font-family: var(--mono); font-size: 13px; line-height: 1.6;
+  white-space: pre-wrap; word-break: break-word;
+  background: var(--bg-muted, #f8fafc); border: 1px solid var(--border);
+  border-radius: 8px; padding: 14px; margin-top: 10px;
+  max-height: 50vh; overflow-y: auto; min-height: 80px;
+}
 .copy-btn { font-size: 11px; color: var(--text-muted); }
 .copy-btn:hover { color: var(--brand); }
 .divider { height: 1px; background: var(--border); margin: 16px 0; }
 .kv-list { display: flex; flex-direction: column; gap: 8px; }
 .kv-list .row { justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f1f5f9; }
 .kv-list .row:last-child { border-bottom: none; }
+
+/* ===== 响应式：移动端适配 ===== */
+.menu-toggle {
+  display: none;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+@media (max-width: 768px) {
+  .app { flex-direction: column; }
+  .sidebar {
+    position: fixed;
+    top: 0; left: 0; bottom: 0;
+    width: var(--sidebar-w);
+    z-index: 40;
+    transform: translateX(-100%);
+    transition: transform .2s ease;
+  }
+  .sidebar.open { transform: translateX(0); box-shadow: 0 8px 32px rgba(0,0,0,.3); }
+  .menu-toggle { display: inline-block; }
+  .topbar { flex-wrap: wrap; gap: 10px; }
+  .topbar-right { width: 100%; flex-wrap: wrap; }
+  .field-inline input { width: 130px; max-width: 40vw; }
+  .form-grid { grid-template-columns: 1fr; }
+  .mode-grid { grid-template-columns: 1fr; }
+  .stats-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .table { font-size: 12px; }
+  .modal { width: calc(100vw - 24px); max-width: 100%; }
+}
+@media (max-width: 480px) {
+  .stats-grid { grid-template-columns: 1fr; }
+}
+
+/* 键值对编辑器：MCP headers / Webhook headers / Webhook 参数 schema */
+.kv-editor { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.kv-row { display: flex; gap: 6px; align-items: center; }
+.kv-row input, .kv-row select { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; }
+.kv-row .kv-k { flex: 0 0 130px; }
+.kv-row .icon-btn { flex: 0 0 auto; font-size: 16px; padding: 4px 8px; color: var(--text-muted); }
+.kv-editor + .btn-sm { margin-top: 4px; }

@@ -1,7 +1,6 @@
 """Skill 运行时加载、合并与工具 namespace 映射。"""
 
 from typing import Any
-from uuid import uuid4
 
 from langchain_core.tools import BaseTool, tool
 
@@ -10,6 +9,7 @@ from symphony.core.tools import get_tools
 from symphony.models.agent import AgentConfig
 from symphony.models.skill import SkillConfig
 from symphony.store.base import Store
+from symphony.utils import uuid_hex
 
 
 async def load_skills_for_agent(agent: AgentConfig, store: Store) -> list[SkillConfig]:
@@ -72,8 +72,17 @@ def build_system_prompt(agent: AgentConfig, merged_skill: SkillConfig) -> str:
     return "\n\n".join(parts)
 
 
-def _run_id() -> str:
-    return uuid4().hex
+async def _load_configs(
+    store: Store, tenant_id: str, agent_ids: list[str]
+) -> list[AgentConfig] | str:
+    """加载一组 agent 配置；任一缺失则返回错误字符串（不抛异常，供 workflow 工具内联返回）。"""
+    configs: list[AgentConfig] = []
+    for aid in agent_ids:
+        cfg = await store.get_agent(tenant_id, aid)
+        if cfg is None:
+            return f"workflow error: agent {aid} not found"
+        configs.append(cfg)
+    return configs
 
 
 def workflow_tools_for_skills(
@@ -96,24 +105,12 @@ def workflow_tools_for_skills(
         from symphony.core.orchestration import run_fanout, run_pipeline
         from symphony.core.team import build_team, run_team
 
-        if wf.type == "pipeline":
-            configs = []
-            for aid in wf.agent_ids or []:
-                cfg = await store.get_agent(tenant_id, aid)
-                if cfg is None:
-                    return f"workflow error: agent {aid} not found"
-                configs.append(cfg)
-            output, _ = await run_pipeline(configs, input, _run_id(), store)
-            return output
-
-        if wf.type == "fanout":
-            configs = []
-            for aid in wf.agent_ids or []:
-                cfg = await store.get_agent(tenant_id, aid)
-                if cfg is None:
-                    return f"workflow error: agent {aid} not found"
-                configs.append(cfg)
-            output, _ = await run_fanout(configs, input, _run_id(), store)
+        if wf.type in ("pipeline", "fanout"):
+            loaded = await _load_configs(store, tenant_id, wf.agent_ids or [])
+            if isinstance(loaded, str):
+                return loaded
+            runner = run_pipeline if wf.type == "pipeline" else run_fanout
+            output, _, _ = await runner(loaded, input, uuid_hex(), store)
             return output
 
         if wf.type == "team":
@@ -122,17 +119,16 @@ def workflow_tools_for_skills(
             supervisor = await store.get_agent(tenant_id, wf.supervisor_id)
             if supervisor is None:
                 return f"workflow error: supervisor {wf.supervisor_id} not found"
-            workers = []
-            for wid in wf.worker_ids:
-                w = await store.get_agent(tenant_id, wid)
-                if w is None:
-                    return f"workflow error: worker {wid} not found"
-                workers.append(w)
-            team = await build_team(supervisor, workers, store)
-            output, _ = await run_team(team, input, _run_id())
+            loaded = await _load_configs(store, tenant_id, wf.worker_ids)
+            if isinstance(loaded, str):
+                return loaded
+            team = await build_team(supervisor, loaded, store)
+            output, _, _ = await run_team(team, input, uuid_hex())
             return output
 
-        return f"workflow error: unknown workflow type {wf.type}"
+        # SkillWorkflow.type 为 Literal["pipeline","fanout","team"]，上面三分支已穷尽；
+        # 若到此说明 Literal 被绕过，fail-loud 而非静默返回错误字符串
+        raise AssertionError(f"unreachable: unknown workflow type {wf.type}")
 
     _trigger_workflow.name = f"{namespace}__workflow"
     _trigger_workflow.description = (

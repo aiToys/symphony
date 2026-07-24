@@ -1,9 +1,24 @@
 [project]
 name = "symphony"
 version = "0.1.0"
-description = "A modern agent collaboration platform - SaaS edition (P0 minimal loop)"
+description = "现代化 agent 协作平台：单/多 agent 编排、Skill 能力包、多租户、可持久化"
 readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Symphony Contributors" }]
 requires-python = ">=3.12"
+keywords = ["llm", "agent", "multi-agent", "langgraph", "fastapi", "orchestration", "saas"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
@@ -17,12 +32,21 @@ dependencies = [
     "aiosqlite>=0.20",
     "langchain-anthropic>=0.2",
     "asyncpg>=0.29",
+    "langchain-mcp-adapters>=0.3.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/aitoys/symphony"
+Repository = "https://github.com/aitoys/symphony"
+Issues = "https://github.com/aitoys/symphony/issues"
+Changelog = "https://github.com/aitoys/symphony/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
+    "mypy>=2.3.0",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
+    "pytest-cov>=7.1.0",
     "ruff>=0.6",
 ]
 
@@ -40,6 +64,9 @@ testpaths = ["tests"]
 filterwarnings = [
     # Starlette 当前要求安装尚未发布的 httpx2；此为上游已知问题，暂过滤以保持测试输出干净。
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
+    # LangGraph V1.0 将 create_react_agent 标记弃用（迁移到 langchain.agents.create_agent 需引入 langchain 全包）。
+    # 已按 YAGNI 决策保留（见 core/agent.py 注释），V2.0 临近时统一迁移，暂抑制该已知警告。
+    "ignore::langgraph.errors.LangGraphDeprecatedSinceV10",
 ]
 
 [tool.ruff]
@@ -54,10 +81,24 @@ select = [
     "I",   # isort
     "B",   # flake8-bugbear
     "UP",  # pyupgrade
+    "S",   # flake8-bandit（安全检查）
+    "RUF", # ruff 专属规则
 ]
 ignore = [
     "E501",  # line too long（由 format 处理）
     "B008",  # do not perform function call in argument defaults（FastAPI Depends 常用）
+    # 测试文件常用 assert / 模拟 secrets，放宽安全规则
+    "S101",  # use of assert（测试必备）
+    "S105",  # hardcoded password string（测试 mock 凭证）
+    "S106",  # hardcoded password function arg
+    "S603",  # subprocess call（显式受控）
+    "S607",  # partial path subprocess
+    # 代码库统一中文注释/文档串，全角标点是中文排版规范，非误用
+    "RUF001",  # ambiguous string character（CJK 全角）
+    "RUF002",  # ambiguous docstring character（CJK 全角）
+    "RUF003",  # ambiguous comment character（CJK 全角）
+    "RUF012",  # mutable class default（声明式 Skill 子类的配置属性，合法用法）
+    "S104",  # 0.0.0.0 binding（服务需对外监听，故意的）
 ]
 
 [tool.ruff.lint.isort]
@@ -65,4 +106,18 @@ known-first-party = ["symphony"]
 
 [tool.ruff.format]
 quote-style = "double"
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/symphony"]
+# 三方库（langchain / langgraph / aiosqlite 等）类型 stub 不全，忽略 missing imports
+ignore_missing_imports = true
+# 检查未注解函数体（捕获真实 bug，但允许无注解定义以渐进迁移）
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = false  # 三方 stub 版本差异会导致 ignore 抖动，关闭避免 CI 噪音
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+ignore_errors = true
 

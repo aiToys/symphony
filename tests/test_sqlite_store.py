@@ -1,6 +1,6 @@
 """SQLite 持久化测试：验证数据跨实例持久化（模拟重启不丢）。"""
 
-from symphony.models.agent import AgentConfig, Run, RunStatus
+from symphony.models.agent import AgentConfig, MCPServerSpec, Run, RunStatus, WebhookToolSpec
 from symphony.models.skill import SkillConfig
 from symphony.store.sqlite import SQLiteStore
 
@@ -66,26 +66,111 @@ async def test_sqlite_skill_persistence(tmp_path):
     await store.dispose()
 
 
-async def test_sqlite_builtin_skill_visible_to_all_tenants(tmp_path):
-    """_builtin 租户的 skill 对任意租户可见。"""
-    path = str(tmp_path / "builtin_skill.db")
+async def test_sqlite_webhook_tool_resource_persistence(tmp_path):
+    """webhook 工具资源跨实例持久化（method + params JSON Schema 保留）+ 租户隔离。"""
+    path = str(tmp_path / "wh.db")
     store = SQLiteStore(path)
     await store.init()
-    builtin = SkillConfig(tenant_id="_builtin", name="BuiltinSkill", tools=["tool1"])
-    await store.save_skill(builtin)
-
-    # get_skill 对任意租户可见
-    fetched_t1 = await store.get_skill("t1", builtin.id)
-    assert fetched_t1 is not None
-    assert fetched_t1.name == "BuiltinSkill"
-    fetched_t2 = await store.get_skill("t2", builtin.id)
-    assert fetched_t2 is not None
-
-    # list_skills 包含 builtin skill
-    skills_t1 = await store.list_skills("t1")
-    assert len(skills_t1) == 1
-    assert skills_t1[0].tenant_id == "_builtin"
-    skills_t2 = await store.list_skills("t2")
-    assert len(skills_t2) == 1
-
+    tool = WebhookToolSpec(
+        tenant_id="t1",
+        name="w",
+        url="http://x",
+        method="GET",
+        params={"q": {"type": "string"}},
+    )
+    await store.save_webhook_tool(tool)
     await store.dispose()
+
+    store2 = SQLiteStore(path)
+    await store2.init()
+    got = await store2.get_webhook_tool("t1", tool.id)
+    assert got is not None
+    assert got.name == "w"
+    assert got.method == "GET"
+    assert got.params == {"q": {"type": "string"}}
+    assert len(await store2.list_webhook_tools("t1")) == 1
+    assert await store2.get_webhook_tool("t2", tool.id) is None  # 租户隔离
+    await store2.dispose()
+
+
+async def test_sqlite_mcp_server_resource_persistence(tmp_path):
+    """MCP server 资源跨实例持久化（transport + headers 保留）+ agent 引用持久化。"""
+    path = str(tmp_path / "mcp.db")
+    store = SQLiteStore(path)
+    await store.init()
+    server = MCPServerSpec(
+        tenant_id="t1", name="gh", transport="sse", url="http://x", headers={"k": "v"}
+    )
+    await store.save_mcp_server(server)
+    # agent 引用该 server（独立资源 -> agent 仅持 id 引用，避免重复配置）
+    agent = AgentConfig(
+        tenant_id="t1", name="a", tools=["echo"], mcp_server_ids=[server.id], model="mock"
+    )
+    await store.save_agent(agent)
+    await store.dispose()
+
+    store2 = SQLiteStore(path)
+    await store2.init()
+    got_server = await store2.get_mcp_server("t1", server.id)
+    assert got_server is not None
+    assert got_server.transport == "sse"
+    assert got_server.headers == {"k": "v"}
+    # agent 引用跨实例保留
+    got_agent = await store2.get_agent("t1", agent.id)
+    assert got_agent is not None
+    assert got_agent.mcp_server_ids == [server.id]
+    # 引用可解析回完整 spec
+    resolved = await store2.get_mcp_server("t1", got_agent.mcp_server_ids[0])
+    assert resolved is not None and resolved.name == "gh"
+    await store2.dispose()
+
+
+async def test_sqlite_skill_ids_persistence(tmp_path):
+    """skill_ids 跨实例持久化（回归：曾因 AgentRow 缺列而静默丢失）。"""
+    path = str(tmp_path / "skill_ids.db")
+    store = SQLiteStore(path)
+    await store.init()
+    agent = AgentConfig(
+        tenant_id="t1", name="a", tools=["echo"], skill_ids=["skill-x", "skill-y"], model="mock"
+    )
+    await store.save_agent(agent)
+    await store.dispose()
+
+    store2 = SQLiteStore(path)
+    await store2.init()
+    got = await store2.get_agent("t1", agent.id)
+    assert got is not None
+    assert got.skill_ids == ["skill-x", "skill-y"]
+    await store2.dispose()
+
+
+async def test_tenant_crud_and_upsert(tmp_path):
+    """租户顶层实体 CRUD：单列主键 id，upsert 更新，跨实例持久化。"""
+    from symphony.models.tenant import Tenant, TenantStatus
+
+    path = str(tmp_path / "tenants.db")
+    store = SQLiteStore(path)
+    await store.init()
+
+    await store.save_tenant(Tenant(id="acme", name="Acme"))
+    assert (await store.get_tenant("acme")).name == "Acme"
+    assert await store.get_tenant("nope") is None
+
+    # upsert：同名 id 更新字段
+    await store.save_tenant(
+        Tenant(id="acme", name="Acme Inc.", status=TenantStatus.DISABLED)
+    )
+    got = await store.get_tenant("acme")
+    assert got.name == "Acme Inc."
+    assert got.status == TenantStatus.DISABLED
+
+    await store.save_tenant(Tenant(id="globex", name="Globex"))
+    ids = {t.id for t in await store.list_tenants()}
+    assert ids == {"acme", "globex"}
+    await store.dispose()
+
+    # 跨实例持久化（重启不丢）
+    store2 = SQLiteStore(path)
+    await store2.init()
+    assert (await store2.get_tenant("acme")).status == TenantStatus.DISABLED
+    await store2.dispose()

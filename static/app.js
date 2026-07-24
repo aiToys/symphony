@@ -3,16 +3,64 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const state = { route: "dashboard", agents: [], runs: [], skills: [], config: loadConfig() };
+const state = { route: "dashboard", agents: [], runs: [], skills: [], mcpServers: [], webhookTools: [], builtinTools: [], config: loadConfig() };
 
+// tenant 持久化于 localStorage（长期有效）；API Key 仅存 sessionStorage，
+// 标签页关闭即清除，降低被 XSS 窃取后的持久泄露面
 function loadConfig() {
-  try { return JSON.parse(localStorage.getItem("symphony") || "{}"); } catch { return {}; }
+  let cfg = {};
+  try { cfg = JSON.parse(localStorage.getItem("symphony") || "{}"); } catch { cfg = {}; }
+  try { cfg.apikey = sessionStorage.getItem("symphony_apikey") || ""; } catch { /* ignore */ }
+  return cfg;
+}
+// 租户历史：localStorage 记忆访问过的租户，供下拉切换（默认含 demo-tenant）
+function loadTenantHistory() {
+  try {
+    const arr = JSON.parse(localStorage.getItem("symphony_tenants") || "[]");
+    if (Array.isArray(arr) && arr.length) return arr;
+  } catch { /* ignore */ }
+  return ["demo-tenant", "real-demo"];
+}
+function pushTenantHistory(tenant) {
+  if (!tenant) return;
+  const arr = loadTenantHistory().filter(t => t !== tenant);
+  arr.unshift(tenant);
+  localStorage.setItem("symphony_tenants", JSON.stringify(arr.slice(0, 20)));
+  renderTenantHistory();
+}
+function renderTenantHistory() {
+  const dl = $("#tenantHistory");
+  if (!dl) return;
+  dl.innerHTML = loadTenantHistory().map(t => `<option value="${esc(t)}">`).join("");
+}
+// 严格准入：租户下拉候选优先来自已注册租户（GET /tenants），与历史合并。
+// 开发模式（无 key）免认证可拉；管理 key 启用导致 403 时回退到仅历史候选，不阻塞使用。
+async function loadRegisteredTenants() {
+  try {
+    const tenants = await api("GET", "/tenants");
+    const dl = $("#tenantHistory");
+    if (!dl) return;
+    const hist = loadTenantHistory();
+    const seen = new Set();
+    const opts = [];
+    for (const t of [...tenants.map(t => t.id), ...hist]) {
+      if (seen.has(t)) continue;
+      seen.add(t);
+      opts.push(`<option value="${esc(t)}">`);
+    }
+    dl.innerHTML = opts.join("");
+  } catch { renderTenantHistory(); }
 }
 function saveConfig() {
-  const cfg = { tenant: $("#tenantInput").value.trim() || "demo-tenant", apikey: $("#apikeyInput").value.trim() };
-  localStorage.setItem("symphony", JSON.stringify(cfg));
-  state.config = cfg;
-  toast("配置已保存", "success");
+  const tenant = $("#tenantInput").value.trim() || "demo-tenant";
+  const apikey = $("#apikeyInput").value.trim();
+  localStorage.setItem("symphony", JSON.stringify({ tenant }));
+  try { sessionStorage.setItem("symphony_apikey", apikey); } catch { /* ignore */ }
+  state.config = { tenant, apikey };
+  pushTenantHistory(tenant);
+  toast(`已切换到租户「${tenant}」`, "success");
+  // 切换租户后立即刷新当前页，让新租户数据可见
+  if (typeof navigate === "function") navigate(state.route);
 }
 function headers() {
   const h = { "Content-Type": "application/json", "X-Tenant-ID": state.config.tenant || "demo-tenant" };
@@ -25,23 +73,43 @@ async function api(method, path, body) {
   if (body) opts.body = JSON.stringify(body);
   const resp = await fetch(path, opts);
   if (resp.status === 401) { toast("认证失败：检查 API Key", "error"); throw new Error("auth"); }
-  let m = resp.statusText;
-  try { const d = await resp.json(); m = d.detail || m; } catch {}
-  if (!resp.ok) { toast(m, "error"); throw new Error(m); }
-  return resp.json();
+  // response body 只能读取一次：先取出，再判断状态，避免二次读取抛错
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok) { toast(data?.detail || resp.statusText, "error"); throw new Error(data?.detail || resp.statusText); }
+  return data;
 }
 
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c])); }
 function short(id) { return id ? id.slice(0, 8) + "…" : ""; }
 function fmtTime(s) { if (!s) return "-"; return new Date(s).toLocaleString("zh-CN", { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit" }); }
-function badge(status) { return `<span class="badge badge-${status}">${status}</span>`; }
-function modelBadge(m) { return `<span class="badge badge-${m}">${m}</span>`; }
+function badge(status) { return `<span class="badge badge-${safeClass(status)}">${esc(status)}</span>`; }
+function modelBadge(m) { return `<span class="badge badge-${safeClass(m)}">${esc(m)}</span>`; }
+// 归一化为合法 CSS 类名片段，杜绝通过 model/status 注入属性或换行
+function safeClass(s) {
+  const c = String(s ?? "").replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
+  return c || "unknown";
+}
 function toast(msg, type = "") {
   const el = document.createElement("div"); el.className = "toast " + type; el.textContent = msg;
   $("#toasts").appendChild(el); setTimeout(() => el.remove(), 3000);
 }
-function modal(title, html) { $("#modalTitle").textContent = title; $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden"); }
-function closeModal() { $("#modal").classList.add("hidden"); }
+let _lastFocus = null;
+function modal(title, html) {
+  $("#modalTitle").textContent = title;
+  $("#modalBody").innerHTML = html;
+  _lastFocus = document.activeElement;
+  document.body.style.overflow = "hidden";
+  $("#modal").classList.remove("hidden");
+  // 焦点移入弹窗，便于键盘操作与屏幕阅读器
+  setTimeout(() => $("#modalClose")?.focus(), 0);
+}
+function closeModal() {
+  $("#modal").classList.add("hidden");
+  document.body.style.overflow = "";
+  // 焦点还原到触发元素
+  if (_lastFocus && typeof _lastFocus.focus === "function") _lastFocus.focus();
+  _lastFocus = null;
+}
 function copy(text) { navigator.clipboard.writeText(text); toast("已复制", "success"); }
 function jsonViewer(obj) {
   const json = JSON.stringify(obj, null, 2);
@@ -55,6 +123,9 @@ function jsonViewer(obj) {
 function emptyState(title, sub) {
   return `<div class="empty"><div class="empty-icon">📭</div><p>${esc(title)}</p><div class="sub">${esc(sub)}</div></div>`;
 }
+function failState(msg) {
+  return `<div class="empty"><div class="empty-icon">⚠️</div><p>加载失败</p><div class="sub">${esc(msg || "请检查服务状态或刷新重试")}</div></div>`;
+}
 function runsTable(runs) {
   return `<table class="table"><thead><tr><th>ID</th><th>类型</th><th>输入</th><th>状态</th><th>时间</th></tr></thead><tbody>${runs.map(r => `<tr style="cursor:pointer" onclick="showRun('${r.id}')"><td class="id-cell">${short(r.id)}</td><td>${esc(r.agent_id)}</td><td>${esc((r.input||"").slice(0,40))}</td><td>${badge(r.status)}</td><td class="mono-sm">${fmtTime(r.created_at)}</td></tr>`).join("")}</tbody></table>`;
 }
@@ -63,6 +134,7 @@ const routes = {
   dashboard: { title: "Dashboard", sub: "平台总览", render: renderDashboard },
   agents: { title: "Agents", sub: "管理 agent 配置", render: renderAgents },
   skills: { title: "Skills", sub: "管理可复用能力包", render: renderSkills },
+  tools: { title: "工具", sub: "内置工具 / MCP Servers / Webhook 工具", render: renderTools },
   runs: { title: "Runs", sub: "运行记录与步骤追踪", render: renderRuns },
   collaborate: { title: "协作", sub: "多 agent 编排", render: renderCollaborate },
   settings: { title: "设置", sub: "平台配置", render: renderSettings },
@@ -70,7 +142,12 @@ const routes = {
 
 function navigate(route) {
   state.route = route;
-  $$(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.route === route));
+  $$(".nav-item").forEach(n => {
+    const active = n.dataset.route === route;
+    n.classList.toggle("active", active);
+    if (active) n.setAttribute("aria-current", "page");
+    else n.removeAttribute("aria-current");
+  });
   const r = routes[route];
   $("#pageTitle").textContent = r.title;
   $("#pageSub").textContent = r.sub;
@@ -92,7 +169,7 @@ async function renderDashboard() {
     $("#stF").textContent = runs.filter(r => r.status === "failed").length;
     const recent = runs.slice(-8).reverse();
     $("#recent").innerHTML = recent.length ? runsTable(recent) : emptyState("暂无运行记录", "提交任务后将在此显示");
-  } catch {}
+  } catch (e) { $("#recent").innerHTML = failState(e?.message); }
 }
 
 async function renderAgents() {
@@ -101,7 +178,7 @@ async function renderAgents() {
     state.agents = await api("GET", "/agents");
     drawAgents();
     $("#agentSearch").oninput = drawAgents;
-  } catch {}
+  } catch (e) { $("#agentsList").innerHTML = failState(e?.message); }
 }
 
 function drawAgents() {
@@ -109,30 +186,64 @@ function drawAgents() {
   const list = state.agents.filter(a => a.name.toLowerCase().includes(q) || a.id.includes(q));
   const el = $("#agentsList");
   if (!list.length) { el.innerHTML = emptyState("暂无 Agent", "点击「创建 Agent」开始"); return; }
-  el.innerHTML = `<table class="table"><thead><tr><th>ID</th><th>名称</th><th>模型</th><th>工具</th><th>创建时间</th><th></th></tr></thead><tbody>${list.map(a => `<tr><td class="id-cell">${short(a.id)} <button class="icon-btn copy-btn" title="复制" onclick="copy('${a.id}')">⧉</button></td><td><b>${esc(a.name)}</b></td><td>${modelBadge(a.model)}</td><td class="mono-sm">${(a.tools||[]).join(", ") || "-"}</td><td class="mono-sm">${fmtTime(a.created_at)}</td><td><button class="btn btn-ghost btn-sm" onclick="showAgent('${a.id}')">详情</button> <button class="btn btn-ghost btn-sm" onclick="quickRun('${a.id}')">运行</button></td></tr>`).join("")}</tbody></table>`;
+  el.innerHTML = `<table class="table"><thead><tr><th>ID</th><th>名称</th><th>模型</th><th>工具</th><th>创建时间</th><th></th></tr></thead><tbody>${list.map(a => `<tr><td class="id-cell">${short(a.id)} <button class="icon-btn copy-btn" title="复制" onclick="copy('${a.id}')">⧉</button></td><td><b>${esc(a.name)}</b></td><td>${modelBadge(a.model)}</td><td class="mono-sm">${esc((a.tools||[]).join(", ")) || "-"}</td><td class="mono-sm">${fmtTime(a.created_at)}</td><td><button class="btn btn-ghost btn-sm" onclick="showAgent('${a.id}')">详情</button> <button class="btn btn-ghost btn-sm" onclick="showEditAgent('${a.id}')">编辑</button> <button class="btn btn-ghost btn-sm" onclick="quickRun('${a.id}')">运行</button></td></tr>`).join("")}</tbody></table>`;
 }
 
-async function showCreateAgent() {
-  if (!state.skills.length) {
-    try { state.skills = await api("GET", "/skills"); } catch {}
+// agent 表单（创建/编辑共用）：编辑时预填，提交走 createAgent/updateAgent
+async function _agentFormHtml(agent) {
+  const a = agent || {};
+  const [skills, builtin, mcp, webhooks] = await Promise.all([
+    state.skills.length ? Promise.resolve(state.skills) : api("GET", "/skills").then(s => { state.skills = s; return s; }).catch(() => []),
+    state.builtinTools.length ? Promise.resolve(state.builtinTools) : api("GET", "/tools").then(t => { state.builtinTools = t; return t; }).catch(() => []),
+    api("GET", "/mcp-servers").then(s => { state.mcpServers = s; return s; }).catch(() => []),
+    api("GET", "/webhook-tools").then(t => { state.webhookTools = t; return t; }).catch(() => []),
+  ]);
+  const sel = (vals, id) => (vals || []).includes(id) ? "selected" : "";
+  const toolOpts = builtin.map(t => `<option value="${esc(t.name)}" ${sel(a.tools, t.name)}>${esc(t.name)} · ${esc(t.description)}</option>`).join("");
+  const skillOpts = skills.map(s => `<option value="${s.id}" ${sel(a.skill_ids, s.id)}>${esc(s.name)} · ${esc(s.namespace)}</option>`).join("");
+  const mcpOpts = mcp.map(s => `<option value="${s.id}" ${sel(a.mcp_server_ids, s.id)}>${esc(s.name)} · ${esc(s.transport)}</option>`).join("");
+  const whOpts = webhooks.map(t => `<option value="${t.id}" ${sel(a.webhook_tool_ids, t.id)}">${esc(t.name)} · ${esc(t.method)}</option>`).join("");
+  const modelOpts = ["mock", "openai", "anthropic", "openai_compatible"].map(m => `<option value="${m}" ${a.model === m ? "selected" : ""}>${m}</option>`).join("");
+  const submit = agent ? `updateAgent('${agent.id}')` : "createAgent()";
+  const title = agent ? `编辑 Agent：${esc(agent.name)}` : "创建 Agent";
+  modal(title, `<div class="form-grid">
+    <div class="form-field"><label>名称 *</label><input id="agName" value="${esc(a.name || "")}"></div>
+    <div class="form-field"><label>模型</label><select id="agModel">${modelOpts}</select></div>
+    <div class="form-field full"><label>System Prompt</label><textarea id="agPrompt">${esc(a.system_prompt || "You are a helpful assistant.")}</textarea></div>
+    <div class="form-field full"><label>内置工具（按住 Ctrl/Cmd 多选）</label><select id="agTools" multiple style="min-height:70px">${toolOpts}</select></div>
+    <div class="form-field full"><label>Skills（按住 Ctrl/Cmd 多选）</label><select id="agSkills" multiple style="min-height:70px">${skillOpts}</select></div>
+    <div class="form-field full"><label>MCP Servers（引用已注册资源）</label><select id="agMcp" multiple style="min-height:70px">${mcpOpts}</select></div>
+    <div class="form-field full"><label>Webhook 工具（引用已注册资源）</label><select id="agWebhooks" multiple style="min-height:70px">${whOpts}</select></div>
+  </div><div class="divider"></div><div class="row"><div class="spacer"></div><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="${submit}">${agent ? "保存" : "创建"}</button></div>`);
+  // 创建时默认选中 calculator / echo（保证 mock 闭环可跑通）
+  if (!agent) {
+    [...(($("#agTools")?.options) || [])].forEach(o => { if (["calculator", "echo"].includes(o.value)) o.selected = true; });
   }
-  const skillOpts = state.skills.map(s => `<option value="${s.id}">${esc(s.name)} · ${esc(s.namespace)}</option>`).join("");
-  modal("创建 Agent", `<div class="form-grid">
-    <div class="form-field"><label>名称 *</label><input id="agName" placeholder="my-agent"></div>
-    <div class="form-field"><label>模型</label><select id="agModel"><option value="mock">mock</option><option value="openai">openai</option><option value="anthropic">anthropic</option><option value="openai_compatible">openai_compatible</option><option value="qwen3.6-plus">qwen3.6-plus</option><option value="kimi-k2.5">kimi-k2.5</option><option value="glm-5">glm-5</option><option value="deepseek-v4-flash">deepseek-v4-flash</option><option value="doubao-seed-1.8">doubao-seed-1.8</option></select></div>
-    <div class="form-field full"><label>System Prompt</label><textarea id="agPrompt">You are a helpful assistant.</textarea></div>
-    <div class="form-field full"><label>工具（逗号分隔）</label><input id="agTools" value="calculator, echo"></div>
-    <div class="form-field full"><label>Skills（按住 Ctrl/Cmd 多选）</label><select id="agSkills" multiple style="min-height:90px">${skillOpts}</select></div>
-  </div><div class="divider"></div><div class="row"><div class="spacer"></div><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="createAgent()">创建</button></div>`);
+}
+
+function showCreateAgent() { _agentFormHtml(null); }
+function showEditAgent(id) { const a = state.agents.find(x => x.id === id); if (a) _agentFormHtml(a); }
+
+function _agentFormBody() {
+  return {
+    name: $("#agName").value.trim(),
+    system_prompt: $("#agPrompt").value,
+    tools: [...(($("#agTools")?.selectedOptions) || [])].map(o => o.value),
+    skill_ids: [...(($("#agSkills")?.selectedOptions) || [])].map(o => o.value),
+    mcp_server_ids: [...(($("#agMcp")?.selectedOptions) || [])].map(o => o.value),
+    webhook_tool_ids: [...(($("#agWebhooks")?.selectedOptions) || [])].map(o => o.value),
+    model: $("#agModel").value,
+  };
 }
 
 async function createAgent() {
-  const tools = $("#agTools").value.split(",").map(s => s.trim()).filter(Boolean);
-  const skill_ids = [...($("#agSkills")?.selectedOptions || [])].map(o => o.value);
-  try {
-    await api("POST", "/agents", { name: $("#agName").value, system_prompt: $("#agPrompt").value, tools, skill_ids, model: $("#agModel").value });
-    closeModal(); toast("Agent 已创建", "success"); renderAgents();
-  } catch {}
+  if (!$("#agName").value.trim()) { toast("请填写 Agent 名称", "error"); return; }
+  try { await api("POST", "/agents", _agentFormBody()); closeModal(); toast("Agent 已创建", "success"); renderAgents(); } catch {}
+}
+
+async function updateAgent(id) {
+  if (!$("#agName").value.trim()) { toast("请填写 Agent 名称", "error"); return; }
+  try { await api("PUT", `/agents/${id}`, _agentFormBody()); closeModal(); toast("Agent 已更新", "success"); renderAgents(); } catch {}
 }
 
 function showAgent(id) {
@@ -148,6 +259,8 @@ function showAgent(id) {
     <div class="row"><span class="muted">创建时间</span><span class="mono-sm">${fmtTime(a.created_at)}</span></div>
     <div class="row"><span class="muted">工具</span><span class="mono-sm">${(a.tools||[]).join(", ") || "-"}</span></div>
     <div class="row"><span class="muted">Skills</span><span class="mono-sm">${skillNames}</span></div>
+    <div class="row"><span class="muted">MCP Servers</span><span class="mono-sm">${(a.mcp_server_ids||[]).map(id => short(id)).join(", ") || "-"}</span></div>
+    <div class="row"><span class="muted">Webhook 工具</span><span class="mono-sm">${(a.webhook_tool_ids||[]).map(id => short(id)).join(", ") || "-"}</span></div>
   </div><div class="section-title">System Prompt</div><div class="json-viewer" style="background:#f8fafc;color:#0f172a">${esc(a.system_prompt)}</div>`);
 }
 
@@ -157,7 +270,7 @@ async function renderSkills() {
     state.skills = await api("GET", "/skills");
     drawSkills();
     $("#skillSearch").oninput = drawSkills;
-  } catch {}
+  } catch (e) { $("#skillsList").innerHTML = failState(e?.message); }
 }
 
 function drawSkills() {
@@ -165,33 +278,61 @@ function drawSkills() {
   const list = state.skills.filter(s => s.name.toLowerCase().includes(q) || s.namespace.toLowerCase().includes(q));
   const el = $("#skillsList");
   if (!list.length) { el.innerHTML = emptyState("暂无 Skill", "点击「创建 Skill」开始"); return; }
-  el.innerHTML = `<table class="table"><thead><tr><th>ID</th><th>名称</th><th>Namespace</th><th>工具</th><th>优先级</th><th>内置</th><th></th></tr></thead><tbody>${list.map(s => `<tr><td class="id-cell">${short(s.id)} <button class="icon-btn copy-btn" title="复制" onclick="copy('${s.id}')">⧉</button></td><td><b>${esc(s.name)}</b></td><td class="mono-sm">${esc(s.namespace)}</td><td class="mono-sm">${(s.tools||[]).join(", ") || "-"}</td><td>${s.priority}</td><td>${s.builtin ? "是" : "否"}</td><td><button class="btn btn-ghost btn-sm" onclick="showSkill('${s.id}')">详情</button>${s.builtin ? "" : ` <button class="btn btn-ghost btn-sm" onclick="deleteSkill('${s.id}')">删除</button>`}</td></tr>`).join("")}</tbody></table>`;
+  el.innerHTML = `<table class="table"><thead><tr><th>ID</th><th>名称</th><th>Namespace</th><th>工具</th><th>优先级</th><th>内置</th><th></th></tr></thead><tbody>${list.map(s => `<tr><td class="id-cell">${short(s.id)} <button class="icon-btn copy-btn" title="复制" onclick="copy('${s.id}')">⧉</button></td><td><b>${esc(s.name)}</b></td><td class="mono-sm">${esc(s.namespace)}</td><td class="mono-sm">${esc((s.tools||[]).join(", ")) || "-"}</td><td>${s.priority}</td><td>${s.builtin ? "是" : "否"}</td><td><button class="btn btn-ghost btn-sm" onclick="showSkill('${s.id}')">详情</button>${s.builtin ? "" : ` <button class="btn btn-ghost btn-sm" onclick="showEditSkill('${s.id}')">编辑</button> <button class="btn btn-ghost btn-sm" onclick="deleteSkill('${s.id}')">删除</button>`}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function _skillFormHtml(s) {
+  // 创建（s=null）与编辑（s=skill）共用同一表单，编辑时预填
+  const v = s || {};
+  const submit = s ? `updateSkill('${s.id}')` : "createSkill()";
+  const title = s ? `编辑 Skill：${esc(s.name)}` : "创建 Skill";
+  return [title, `<div class="form-grid">
+    <div class="form-field"><label>名称 *</label><input id="skName" placeholder="my-skill" value="${esc(v.name || "")}"></div>
+    <div class="form-field"><label>Namespace</label><input id="skNamespace" placeholder="留空自动生成" value="${esc(v.namespace || "")}"></div>
+    <div class="form-field"><label>优先级</label><input id="skPriority" type="number" value="${v.priority ?? 0}"></div>
+    <div class="form-field full"><label>描述</label><input id="skDesc" placeholder="简述能力" value="${esc(v.description || "")}"></div>
+    <div class="form-field full"><label>Prompt 片段</label><textarea id="skPrompt">${esc(v.prompt_fragment || "You are a specialized assistant.")}</textarea></div>
+    <div class="form-field full"><label>工具（逗号分隔）</label><input id="skTools" value="${esc((v.tools || ["calculator", "echo"]).join(", "))}"></div>
+  </div><div class="divider"></div><div class="row"><div class="spacer"></div><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="${submit}">${s ? "保存" : "创建"}</button></div>`];
 }
 
 function showCreateSkill() {
-  modal("创建 Skill", `<div class="form-grid">
-    <div class="form-field"><label>名称 *</label><input id="skName" placeholder="my-skill"></div>
-    <div class="form-field"><label>Namespace</label><input id="skNamespace" placeholder="留空自动生成"></div>
-    <div class="form-field"><label>优先级</label><input id="skPriority" type="number" value="0"></div>
-    <div class="form-field full"><label>描述</label><input id="skDesc" placeholder="简述能力"></div>
-    <div class="form-field full"><label>Prompt 片段</label><textarea id="skPrompt">You are a specialized assistant.</textarea></div>
-    <div class="form-field full"><label>工具（逗号分隔）</label><input id="skTools" value="calculator, echo"></div>
-  </div><div class="divider"></div><div class="row"><div class="spacer"></div><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="createSkill()">创建</button></div>`);
+  const [title, html] = _skillFormHtml(null);
+  modal(title, html);
 }
 
-async function createSkill() {
+function showEditSkill(id) {
+  const s = state.skills.find(x => x.id === id);
+  if (!s) return;
+  const [title, html] = _skillFormHtml(s);
+  modal(title, html);
+}
+
+function _skillFormBody() {
   const tools = $("#skTools").value.split(",").map(s => s.trim()).filter(Boolean);
-  const body = {
-    name: $("#skName").value,
+  return {
+    name: $("#skName").value.trim(),
     namespace: $("#skNamespace").value.trim(),
     priority: parseInt($("#skPriority").value || "0", 10),
     description: $("#skDesc").value,
     prompt_fragment: $("#skPrompt").value,
     tools,
   };
+}
+
+async function createSkill() {
+  if (!$("#skName").value.trim()) { toast("请填写 Skill 名称", "error"); return; }
   try {
-    await api("POST", "/skills", body);
+    await api("POST", "/skills", _skillFormBody());
     closeModal(); toast("Skill 已创建", "success"); renderSkills();
+  } catch {}
+}
+
+async function updateSkill(id) {
+  if (!$("#skName").value.trim()) { toast("请填写 Skill 名称", "error"); return; }
+  try {
+    await api("PUT", `/skills/${id}`, _skillFormBody());
+    closeModal(); toast("Skill 已更新", "success"); renderSkills();
   } catch {}
 }
 
@@ -215,17 +356,174 @@ async function deleteSkill(id) {
   } catch {}
 }
 
+// ---- 工具管理页（内置工具只读 / MCP Servers CRUD / Webhook 工具 CRUD）----
+// 工具与 MCP server 为独立公共资源，多 agent 经 id 引用（见 Agent 表单多选）
+
+async function renderTools() {
+  $("#view").innerHTML = `<div class="card" style="margin-bottom:20px"><div class="card-head"><h3>内置工具</h3></div><div id="builtinTools" class="card-body">加载中…</div></div>
+    <div class="card" style="margin-bottom:20px"><div class="card-head"><h3>MCP Servers</h3><button class="btn btn-primary btn-sm" onclick="showCreateMcpServer()">+ 创建</button></div><div id="mcpList" class="card-body">加载中…</div></div>
+    <div class="card"><div class="card-head"><h3>Webhook 工具</h3><button class="btn btn-primary btn-sm" onclick="showCreateWebhookTool()">+ 创建</button></div><div id="webhookList" class="card-body">加载中…</div></div>`;
+  try {
+    const [builtin, mcp, webhooks] = await Promise.all([
+      api("GET", "/tools"), api("GET", "/mcp-servers"), api("GET", "/webhook-tools"),
+    ]);
+    state.builtinTools = builtin; state.mcpServers = mcp; state.webhookTools = webhooks;
+    drawBuiltinTools(); drawMcpServers(); drawWebhookTools();
+  } catch (e) { $("#builtinTools").innerHTML = failState(e?.message); }
+}
+
+function drawBuiltinTools() {
+  const el = $("#builtinTools");
+  if (!state.builtinTools.length) { el.innerHTML = emptyState("无内置工具", ""); return; }
+  el.innerHTML = `<table class="table"><thead><tr><th>名称</th><th>描述</th></tr></thead><tbody>${state.builtinTools.map(t => `<tr><td class="mono-sm"><b>${esc(t.name)}</b></td><td>${esc(t.description)}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function drawMcpServers() {
+  const el = $("#mcpList");
+  if (!state.mcpServers.length) { el.innerHTML = emptyState("暂无 MCP Server", "点击「+ 创建」接入外部 MCP server"); return; }
+  el.innerHTML = `<table class="table"><thead><tr><th>名称</th><th>Transport</th><th>URL</th><th>创建时间</th><th></th></tr></thead><tbody>${state.mcpServers.map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="mono-sm">${esc(s.transport)}</td><td class="mono-sm">${esc(s.url)}</td><td class="mono-sm">${fmtTime(s.created_at)}</td><td><button class="btn btn-ghost btn-sm" onclick="showMcpServer('${s.id}')">详情</button> <button class="btn btn-ghost btn-sm" onclick="showEditMcpServer('${s.id}')">编辑</button> <button class="btn btn-ghost btn-sm" onclick="deleteMcpServer('${s.id}')">删除</button></td></tr>`).join("")}</tbody></table>`;
+}
+
+function drawWebhookTools() {
+  const el = $("#webhookList");
+  if (!state.webhookTools.length) { el.innerHTML = emptyState("暂无 Webhook 工具", "点击「+ 创建」把 HTTP 接口包装成工具"); return; }
+  el.innerHTML = `<table class="table"><thead><tr><th>名称</th><th>Method</th><th>URL</th><th>创建时间</th><th></th></tr></thead><tbody>${state.webhookTools.map(t => `<tr><td><b>${esc(t.name)}</b></td><td class="mono-sm">${esc(t.method)}</td><td class="mono-sm">${esc(t.url)}</td><td class="mono-sm">${fmtTime(t.created_at)}</td><td><button class="btn btn-ghost btn-sm" onclick="showWebhookTool('${t.id}')">详情</button> <button class="btn btn-ghost btn-sm" onclick="showEditWebhookTool('${t.id}')">编辑</button> <button class="btn btn-ghost btn-sm" onclick="deleteWebhookTool('${t.id}')">删除</button></td></tr>`).join("")}</tbody></table>`;
+}
+
+// 键值对编辑器：headers（string 值）与 webhook params（{type, description?} schema）
+function kvHtml(containerId, entries, valType) {
+  const rows = entries && entries.length ? entries : [["", ""]];
+  return `<div id="${containerId}" class="kv-editor">${rows.map(([k, v], i) => kvRowHtml(k, v, valType, i)).join("")}</div><button type="button" class="btn btn-ghost btn-sm" onclick="kvAdd('${containerId}','${valType}')">+ 添加</button>`;
+}
+function kvRowHtml(k, v, valType) {
+  if (valType === "schema") {
+    const sv = v || {};
+    return `<div class="kv-row"><input class="kv-k" placeholder="字段名" value="${esc(k)}"><select class="kv-type"><option value="string" ${sv.type==="string"?"selected":""}>string</option><option value="number" ${sv.type==="number"?"selected":""}>number</option><option value="integer" ${sv.type==="integer"?"selected":""}>integer</option><option value="boolean" ${sv.type==="boolean"?"selected":""}>boolean</option></select><input class="kv-desc" placeholder="描述（可选）" value="${esc(sv.description||"")}"><button type="button" class="icon-btn" onclick="this.parentElement.remove()">×</button></div>`;
+  }
+  return `<div class="kv-row"><input class="kv-k" placeholder="键" value="${esc(k)}"><input class="kv-v" placeholder="值" value="${esc(v ?? "")}"><button type="button" class="icon-btn" onclick="this.parentElement.remove()">×</button></div>`;
+}
+function kvAdd(containerId, valType) {
+  const c = document.getElementById(containerId);
+  if (!c) return;
+  const wrap = document.createElement("div");
+  wrap.innerHTML = kvRowHtml("", "", valType).trim();
+  c.appendChild(wrap.firstChild);
+}
+function kvRead(containerId, valType) {
+  const c = document.getElementById(containerId);
+  if (!c) return {};
+  const obj = {};
+  for (const r of c.querySelectorAll(".kv-row")) {
+    const k = r.querySelector(".kv-k")?.value.trim();
+    if (!k) continue;
+    if (valType === "schema") {
+      obj[k] = { type: r.querySelector(".kv-type")?.value || "string" };
+      const desc = r.querySelector(".kv-desc")?.value.trim();
+      if (desc) obj[k].description = desc;
+    } else {
+      obj[k] = r.querySelector(".kv-v")?.value ?? "";
+    }
+  }
+  return obj;
+}
+
+// ---- MCP server CRUD ----
+function _mcpFormHtml(s) {
+  const v = s || {};
+  const submit = s ? `updateMcpServer('${s.id}')` : "createMcpServer()";
+  const title = s ? `编辑 MCP Server：${esc(s.name)}` : "创建 MCP Server";
+  return [title, `<div class="form-grid">
+    <div class="form-field"><label>名称 *</label><input id="msName" value="${esc(v.name || "")}"></div>
+    <div class="form-field"><label>Transport</label><select id="msTransport"><option value="streamable_http" ${v.transport==="streamable_http"?"selected":""}>streamable_http</option><option value="sse" ${v.transport==="sse"?"selected":""}>sse</option></select></div>
+    <div class="form-field full"><label>URL *</label><input id="msUrl" placeholder="https://mcp.example.com/mcp" value="${esc(v.url || "")}"></div>
+    <div class="form-field"><label>超时（秒，可选）</label><input id="msTimeout" type="number" placeholder="默认" value="${v.timeout ?? ""}"></div>
+    <div class="form-field full"><label>Headers（如 Authorization）</label>${kvHtml("msHeaders", Object.entries(v.headers || {}), "string")}</div>
+  </div><div class="divider"></div><div class="row"><div class="spacer"></div><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="${submit}">${s ? "保存" : "创建"}</button></div>`];
+}
+function _mcpFormBody() {
+  const tStr = $("#msTimeout").value.trim();
+  const body = { name: $("#msName").value.trim(), transport: $("#msTransport").value, url: $("#msUrl").value.trim(), headers: kvRead("msHeaders", "string") };
+  if (tStr) body.timeout = parseFloat(tStr);
+  return body;
+}
+function showCreateMcpServer() { const [t, h] = _mcpFormHtml(null); modal(t, h); }
+function showEditMcpServer(id) { const s = state.mcpServers.find(x => x.id === id); if (!s) return; const [t, h] = _mcpFormHtml(s); modal(t, h); }
+async function createMcpServer() {
+  if (!$("#msName").value.trim() || !$("#msUrl").value.trim()) { toast("请填写名称和 URL", "error"); return; }
+  try { await api("POST", "/mcp-servers", _mcpFormBody()); closeModal(); toast("MCP Server 已创建", "success"); renderTools(); } catch {}
+}
+async function updateMcpServer(id) {
+  if (!$("#msName").value.trim() || !$("#msUrl").value.trim()) { toast("请填写名称和 URL", "error"); return; }
+  try { await api("PUT", `/mcp-servers/${id}`, _mcpFormBody()); closeModal(); toast("MCP Server 已更新", "success"); renderTools(); } catch {}
+}
+function showMcpServer(id) {
+  const s = state.mcpServers.find(x => x.id === id); if (!s) return;
+  modal(s.name, `<div class="kv-list">
+    <div class="row"><span class="muted">ID</span><span class="mono">${esc(s.id)} <button class="copy-btn" onclick="copy('${s.id}')">复制</button></span></div>
+    <div class="row"><span class="muted">Transport</span><span class="mono-sm">${esc(s.transport)}</span></div>
+    <div class="row"><span class="muted">URL</span><span class="mono-sm">${esc(s.url)}</span></div>
+    <div class="row"><span class="muted">超时</span><span class="mono-sm">${s.timeout ?? "-"}</span></div>
+  </div><div class="section-title">Headers</div>${jsonViewer(s.headers)}`);
+}
+async function deleteMcpServer(id) {
+  if (!confirm("确定删除该 MCP Server？引用它的 agent 将降级跳过。")) return;
+  try { await api("DELETE", `/mcp-servers/${id}`); toast("MCP Server 已删除", "success"); renderTools(); } catch {}
+}
+
+// ---- Webhook 工具 CRUD ----
+function _webhookFormHtml(t) {
+  const v = t || {};
+  const submit = t ? `updateWebhookTool('${t.id}')` : "createWebhookTool()";
+  const title = t ? `编辑 Webhook 工具：${esc(t.name)}` : "创建 Webhook 工具";
+  return [title, `<div class="form-grid">
+    <div class="form-field"><label>名称 *</label><input id="wtName" value="${esc(v.name || "")}"></div>
+    <div class="form-field"><label>Method</label><select id="wtMethod"><option value="POST" ${v.method==="POST"?"selected":""}>POST</option><option value="GET" ${v.method==="GET"?"selected":""}>GET</option></select></div>
+    <div class="form-field full"><label>URL *</label><input id="wtUrl" placeholder="http://example.com/api" value="${esc(v.url || "")}"></div>
+    <div class="form-field full"><label>描述</label><input id="wtDesc" value="${esc(v.description || "")}"></div>
+    <div class="form-field full"><label>Headers</label>${kvHtml("wtHeaders", Object.entries(v.headers || {}), "string")}</div>
+    <div class="form-field full"><label>参数 Schema（LLM 据此结构化调用）</label>${kvHtml("wtParams", Object.entries(v.params || {}), "schema")}</div>
+  </div><div class="divider"></div><div class="row"><div class="spacer"></div><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="${submit}">${t ? "保存" : "创建"}</button></div>`];
+}
+function _webhookFormBody() {
+  return { name: $("#wtName").value.trim(), method: $("#wtMethod").value, url: $("#wtUrl").value.trim(), description: $("#wtDesc").value, headers: kvRead("wtHeaders", "string"), params: kvRead("wtParams", "schema") };
+}
+function showCreateWebhookTool() { const [t, h] = _webhookFormHtml(null); modal(t, h); }
+function showEditWebhookTool(id) { const t = state.webhookTools.find(x => x.id === id); if (!t) return; const [ti, h] = _webhookFormHtml(t); modal(ti, h); }
+async function createWebhookTool() {
+  if (!$("#wtName").value.trim() || !$("#wtUrl").value.trim()) { toast("请填写名称和 URL", "error"); return; }
+  try { await api("POST", "/webhook-tools", _webhookFormBody()); closeModal(); toast("Webhook 工具已创建", "success"); renderTools(); } catch {}
+}
+async function updateWebhookTool(id) {
+  if (!$("#wtName").value.trim() || !$("#wtUrl").value.trim()) { toast("请填写名称和 URL", "error"); return; }
+  try { await api("PUT", `/webhook-tools/${id}`, _webhookFormBody()); closeModal(); toast("Webhook 工具已更新", "success"); renderTools(); } catch {}
+}
+function showWebhookTool(id) {
+  const t = state.webhookTools.find(x => x.id === id); if (!t) return;
+  modal(t.name, `<div class="kv-list">
+    <div class="row"><span class="muted">ID</span><span class="mono">${esc(t.id)} <button class="copy-btn" onclick="copy('${t.id}')">复制</button></span></div>
+    <div class="row"><span class="muted">Method</span><span class="mono-sm">${esc(t.method)}</span></div>
+    <div class="row"><span class="muted">URL</span><span class="mono-sm">${esc(t.url)}</span></div>
+  </div><div class="section-title">描述</div><div class="json-viewer" style="background:#f8fafc;color:#0f172a">${esc(t.description || "（空）")}</div><div class="section-title">Headers</div>${jsonViewer(t.headers)}<div class="section-title">参数 Schema</div>${jsonViewer(t.params)}`);
+}
+async function deleteWebhookTool(id) {
+  if (!confirm("确定删除该 Webhook 工具？引用它的 agent 将降级跳过。")) return;
+  try { await api("DELETE", `/webhook-tools/${id}`); toast("Webhook 工具已删除", "success"); renderTools(); } catch {}
+}
+
 function quickRun(id) { navigate("runs"); setTimeout(() => { $("#runAgent").value = id; }, 80); }
 
 async function renderRuns() {
+  // 每次拉当前租户 agents（切换租户后下拉需刷新，避免显示旧租户缓存）
+  try { state.agents = await api("GET", "/agents"); } catch {}
+  const agentOpts = `<option value="">选择 agent…</option>` + state.agents.map(a => `<option value="${a.id}">${esc(a.name)} · ${a.model}</option>`).join("");
   $("#view").innerHTML = `<div class="card" style="margin-bottom:20px"><div class="card-head"><h3>提交任务</h3></div><div class="card-body">
     <div class="form-grid">
-      <div class="form-field"><label>Agent ID</label><input id="runAgent" placeholder="选择 agent 或粘贴 ID"></div>
-      <div class="form-field"><label>模式</label><select id="runMode"><option value="sync">sync（同步）</option><option value="async">async（异步）</option></select></div>
+      <div class="form-field"><label>Agent</label><select id="runAgent">${agentOpts}</select></div>
+      <div class="form-field"><label>模式</label><select id="runMode"><option value="sync">sync（同步）</option><option value="async">async（异步）</option><option value="stream">stream（流式）</option></select></div>
       <div class="form-field full"><label>输入</label><textarea id="runInput">算一下 2+3</textarea></div>
     </div><div class="divider"></div><div class="row"><button class="btn btn-primary" onclick="submitRun()">提交</button><span class="muted mono-sm" id="runHint"></span></div>
   </div></div><div class="card"><div class="card-head"><h3>运行记录</h3><button class="btn btn-ghost btn-sm" onclick="renderRuns()">刷新</button></div><div id="runsList" class="card-body">加载中…</div></div>`;
-  try { state.runs = await api("GET", "/runs"); drawRuns(); } catch {}
+  try { state.runs = await api("GET", "/runs"); drawRuns(); } catch (e) { $("#runsList").innerHTML = failState(e?.message); }
 }
 
 function drawRuns() {
@@ -238,6 +536,7 @@ function drawRuns() {
 async function submitRun() {
   const agentId = $("#runAgent").value.trim();
   if (!agentId) { toast("请填写 Agent ID", "error"); return; }
+  if ($("#runMode").value === "stream") { return submitRunStream(agentId, $("#runInput").value); }
   try {
     const run = await api("POST", `/agents/${agentId}/runs`, { input: $("#runInput").value, mode: $("#runMode").value });
     $("#runHint").textContent = `已提交：${short(run.id)}`;
@@ -245,6 +544,51 @@ async function submitRun() {
     else { showRun(run.id); }
     state.runs.push(run); drawRuns();
   } catch {}
+}
+
+// 流式执行：fetch ReadableStream 读 SSE，实时渲染 token（真实 LLM 逐字流出）
+async function submitRunStream(agentId, input) {
+  $("#runHint").textContent = "流式输出中…";
+  modal("流式输出", `<div class="muted mono-sm" id="streamStatus">连接中…</div><pre id="streamOutput" class="stream-output"></pre>`);
+  const out = $("#streamOutput");
+  const status = $("#streamStatus");
+  try {
+    const resp = await fetch(`/agents/${agentId}/runs/stream`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ input, mode: "sync" })
+    });
+    if (!resp.ok) {
+      const msg = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(msg.detail || "stream failed");
+    }
+    status.textContent = "生成中…";
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop(); // 保留最后不完整行
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        let evt;
+        try { evt = JSON.parse(line.slice(6)); } catch { continue; }
+        if (evt.token) { out.textContent += evt.token; out.scrollTop = out.scrollHeight; }
+        if (evt.done) { status.textContent = `完成（run: ${short(evt.run_id)}）`; await refreshRuns(); }
+        if (evt.error) { status.textContent = "失败"; out.textContent += `\n[错误] ${evt.error}`; }
+      }
+    }
+  } catch (e) {
+    status.textContent = "连接失败";
+    out.textContent += `\n[错误] ${e?.message || e}`;
+  }
+}
+
+async function refreshRuns() {
+  try { state.runs = await api("GET", "/runs"); drawRuns(); } catch {}
 }
 
 async function pollRun(id) {
@@ -278,7 +622,7 @@ function drawRunModal(r) {
     if (s.role === "tool") {
       return `<div class="timeline-item"><div class="tl-dot tool">T</div><div class="tl-body"><div class="tl-head"><span class="tl-role">工具结果</span>${s.name ? `<span class="tl-name">${esc(s.name)}</span>` : ""}</div><div class="tl-content">${esc(s.content)}</div></div></div>`;
     }
-    return `<div class="timeline-item"><div class="tl-dot ${s.role}">${s.role === "ai" ? "AI" : "·"}</div><div class="tl-body"><div class="tl-head"><span class="tl-role">${esc(s.role)}</span></div><div class="tl-content">${esc(s.content)}</div></div></div>`;
+    return `<div class="timeline-item"><div class="tl-dot ${safeClass(s.role)}">${s.role === "ai" ? "AI" : "·"}</div><div class="tl-body"><div class="tl-head"><span class="tl-role">${esc(s.role)}</span></div><div class="tl-content">${esc(s.content)}</div></div></div>`;
   }).join("");
   const dur = r.started_at && r.finished_at ? (new Date(r.finished_at) - new Date(r.started_at)) + " ms" : "-";
   modal(`Run ${short(r.id)}`, `<div class="kv-list">
@@ -308,7 +652,7 @@ function setMode(m) { collabMode = m; renderCollaborate(); }
 function drawCollabForm() {
   const titles = { team: "Supervisor 团队", pipeline: "Pipeline 串行", fanout: "Fan-out 并行" };
   const t = $("#collabTitle"); if (t) t.textContent = titles[collabMode];
-  const opts = state.agents.map(a => `<option value="${a.id}">${esc(a.name)} · ${a.model}</option>`).join("");
+  const opts = state.agents.map(a => `<option value="${a.id}">${esc(a.name)} · ${esc(a.model)}</option>`).join("");
   const body = `<div class="form-grid">
     ${collabMode === "team" ? `
       <div class="form-field"><label>Supervisor</label><select id="cSup">${opts}</select></div>
@@ -359,10 +703,31 @@ async function renderSettings() {
 async function init() {
   $("#tenantInput").value = state.config.tenant || "demo-tenant";
   $("#apikeyInput").value = state.config.apikey || "";
+  renderTenantHistory();
+  loadRegisteredTenants();  // 异步补充已注册租户候选（严格准入）
+  pushTenantHistory(state.config.tenant || "demo-tenant");
   $("#saveConfigBtn").onclick = saveConfig;
   $("#modalClose").onclick = closeModal;
   $("#modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
-  $$(".nav-item").forEach(n => n.onclick = () => navigate(n.dataset.route));
+  // nav 现为带 href 的 <a>：拦截默认跳转，走 SPA 路由
+  $$(".nav-item").forEach(n => n.addEventListener("click", (e) => {
+    e.preventDefault();
+    navigate(n.dataset.route);
+    $(".sidebar")?.classList.remove("open"); // 窄屏点击后收起 drawer
+  }));
+  // 移动端 drawer 切换
+  $("#menuToggle")?.addEventListener("click", () => $(".sidebar")?.classList.toggle("open"));
+  // Esc 关闭弹窗；Tab 在弹窗内循环（简易焦点陷阱）
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#modal").classList.contains("hidden")) { closeModal(); return; }
+    if (e.key !== "Tab" || $("#modal").classList.contains("hidden")) return;
+    const focusable = $$("#modal button, #modal input, #modal select, #modal textarea, #modal a[href]")
+      .filter(el => !el.disabled && el.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   try {
     const h = await api("GET", "/health");
     $("#sbLLM").textContent = h.llm_mode; $("#sbStorage").textContent = h.storage; $("#sbAuth").textContent = h.auth_enabled;
@@ -370,5 +735,5 @@ async function init() {
   navigate("dashboard");
 }
 
-Object.assign(window, { navigate, showCreateAgent, createAgent, showAgent, quickRun, submitRun, showRun, pollRun, renderRuns, renderDashboard, renderSkills, showCreateSkill, createSkill, showSkill, deleteSkill, setMode, submitCollab, closeModal, copy });
+Object.assign(window, { navigate, showCreateAgent, showEditAgent, createAgent, updateAgent, showAgent, quickRun, submitRun, showRun, pollRun, renderRuns, renderDashboard, renderSkills, renderTools, drawBuiltinTools, drawMcpServers, drawWebhookTools, showCreateSkill, createSkill, showEditSkill, updateSkill, showSkill, deleteSkill, showCreateMcpServer, createMcpServer, showEditMcpServer, updateMcpServer, showMcpServer, deleteMcpServer, showCreateWebhookTool, createWebhookTool, showEditWebhookTool, updateWebhookTool, showWebhookTool, deleteWebhookTool, kvAdd, setMode, submitCollab, closeModal, copy });
 init();

@@ -1,60 +1,231 @@
 """FastAPI 应用入口：装配路由、中间件与生命周期。"""
 
+import asyncio
+import hmac
+import json
 import logging
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from symphony.api.deps import get_store
-from symphony.api.routes import agents, orchestration, runs, skills, teams, ui
+from symphony.api.deps import StoreDep, get_executor, get_store
+from symphony.api.routes import (
+    agents,
+    mcp_servers,
+    orchestration,
+    runs,
+    skills,
+    teams,
+    tenants,
+    tools,
+    ui,
+    webhook_tools,
+)
 from symphony.config import STATIC_DIR, settings
 from symphony.core.skills import register_builtin_skills
+from symphony.utils import uuid_hex
 
-logging.basicConfig(level=logging.INFO)
+try:
+    __version__ = _pkg_version("symphony")
+except PackageNotFoundError:  # 未安装（如直接源码运行未 uv sync）
+    __version__ = "0.0.0"
+
+# 结构化日志（JSON 行）：便于生产环境采集与检索；request_id 贯穿请求链路
+_request_id: ContextVar[str] = ContextVar("request_id", default="-")
+
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        log = {
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": record.getMessage(),
+            "request_id": _request_id.get(),
+        }
+        if record.exc_info:
+            log["exc"] = self.formatException(record.exc_info)
+        return json.dumps(log, ensure_ascii=False)
+
+
+_handler = logging.StreamHandler()
+_handler.setFormatter(JsonFormatter())
+logging.basicConfig(level=logging.INFO, handlers=[_handler])
+logger = logging.getLogger(__name__)
+
+
+def _resolve(dep: Any) -> Any:
+    """解析依赖：优先使用测试注入的 dependency_overrides，否则用生产单例。
+
+    使 lifespan 内的初始化（建表、播种）与请求期使用同一个 store，
+    避免 TestClient 场景下 lifespan 操作了生产单例、却服务测试 store 的状态错位。
+    """
+    getter = app.dependency_overrides.get(dep, dep)
+    return getter()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """启动时初始化存储（如 SQLite/Postgres 建表）并注册代码内置 skill。"""
+    """启动时初始化存储（建表）、注册内置 skill、按需播种演示数据。"""
+    if not settings.api_keys_set:
+        logger.warning("API_KEYS 未配置：认证已关闭（仅开发模式应使用）")
+    # fail-fast：配置不健全则启动即失败，优于运行时才暴露
+    settings.require_storage_deps()
+    settings.require_llm_creds()
     register_builtin_skills()
-    store = get_store()
+    store = _resolve(get_store)
+    executor = _resolve(get_executor)
     await store.init()
-    yield
+    # 严格准入：先 bootstrap 首批租户（TENANTS env），确保服务就绪前租户已存在；
+    # 在 seed_demo_data 之前，保证演示数据播种时 demo 租户已注册。
+    from symphony.core.seed import seed_tenants_from_env
+
+    await seed_tenants_from_env(store)
+    if settings.seed_demo_data:
+        from symphony.core.seed import seed_demo_data
+
+        await seed_demo_data(store)
+
+    # TTL 清理后台任务：周期删除超期终态 run，防表膨胀（run_ttl_days=0 禁用）
+    cleanup_task: asyncio.Task[None] | None = None
+    if settings.run_ttl_days > 0:
+
+        async def _cleanup_loop() -> None:
+            while True:
+                await asyncio.sleep(3600)
+                try:
+                    from datetime import timedelta
+
+                    from symphony.utils import utc_now
+
+                    before = utc_now() - timedelta(days=settings.run_ttl_days)
+                    n = await store.delete_old_runs(before)
+                    if n:
+                        logger.info("TTL 清理删除 %d 条超期终态 run", n)
+                except Exception:
+                    logger.exception("TTL 清理失败")
+
+        cleanup_task = asyncio.create_task(_cleanup_loop())
+
+    try:
+        yield
+    finally:
+        if cleanup_task is not None:
+            cleanup_task.cancel()
+            await asyncio.gather(cleanup_task, return_exceptions=True)
+        shutdown = getattr(executor, "shutdown", None)
+        if callable(shutdown):
+            await shutdown()
+        await store.dispose()
+        logger.info("Symphony 已优雅关闭")
 
 
 app = FastAPI(
     title="Symphony",
     description="现代化 agent 协作平台（SaaS 版）",
-    version="0.1.0",
+    version=__version__,
     lifespan=lifespan,
 )
 
 # 静态资源（控制台前端）
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-# 免认证路径：健康检查、API 文档、内置 UI、静态资源
-_AUTH_WHITELIST = ("/health", "/docs", "/openapi.json", "/redoc", "/ui", "/ui/")
+
+def _is_public_path(path: str) -> bool:
+    """免认证路径：规范化尾斜杠后精确匹配，避免 /ui* 这类前缀放行未来路由。
+
+    /docs /redoc /openapi.json 仅当 ``settings.expose_docs`` 为真时公开——
+    生产环境（开启认证）建议设 ``EXPOSE_DOCS=false`` 收敛攻击面。
+    """
+    norm = path.rstrip("/")
+    if norm in ("/health", "/health/ready", "/metrics"):
+        return True
+    if norm in ("/docs", "/redoc", "/openapi.json"):
+        return settings.expose_docs
+    if norm == "/ui" or norm.startswith("/ui/"):
+        return True
+    if norm.startswith("/static/"):
+        return True
+    return False
 
 
 @app.middleware("http")
 async def authenticate(request: Request, call_next):
-    """API Key 认证：未配置 key 时关闭（开发模式）；否则校验 X-API-Key。"""
+    """API Key 认证 + 租户绑定校验。
+
+    未配置 key 时关闭（开发模式）；否则：
+    1. 常量时间比较校验 X-API-Key（防时序攻击）；
+    2. 未绑定租户的裸 key 默认拒绝（防"裸 key 泄露即超级权限"），
+       需显式 ``ALLOW_UNBOUND_KEY=1`` 才放行；
+    3. 绑定租户的 key 用恒定时间比较校验 X-Tenant-ID 一致，
+       不一致返回 403——防止"同一 key 改 header 即跨租户访问"的越权（H4）。
+    """
     if not settings.api_keys_set:
         return await call_next(request)
-    path = request.url.path
-    if path in _AUTH_WHITELIST or path.startswith("/ui") or path.startswith("/static"):
+    if _is_public_path(request.url.path):
         return await call_next(request)
     api_key = request.headers.get("X-API-Key", "")
-    if api_key not in settings.api_keys_set:
+    # 管理 API Key：不绑定租户，放行并打 admin 标记（/tenants 管理面用）；
+    # 与租户级 key 物理隔离，管理 key 不赋予跨租户数据访问（仅保护 /tenants CRUD）
+    if settings.admin_api_keys_set and api_key in settings.admin_api_keys_set:
+        request.state.admin = True
+        return await call_next(request)
+    request.state.admin = False
+    key_map = settings.parse_api_keys()
+    matched = next((k for k in key_map if hmac.compare_digest(k, api_key)), None)
+    if matched is None:
         return JSONResponse(status_code=401, content={"detail": "invalid or missing API key"})
+    bound_tenant = key_map[matched]
+    if bound_tenant is None:
+        if not settings.allow_unbound_key:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "unbound API key not allowed; bind it to a tenant (key:tenant)"},
+            )
+    else:
+        request_tenant = request.headers.get("X-Tenant-ID", "")
+        if request_tenant and not hmac.compare_digest(request_tenant, bound_tenant):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": f"API key not authorized for tenant '{request_tenant}'"},
+            )
     return await call_next(request)
+
+
+@app.middleware("http")
+async def observability(request: Request, call_next):
+    """注入 request_id（贯穿日志与响应头）+ 附加安全响应头。"""
+    request_id = request.headers.get("X-Request-ID") or uuid_hex()
+    _request_id.set(request_id)
+    request.state.request_id = request_id
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    # 安全响应头（对静态资源与 API 均有益）
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """兜底：未捕获异常 → 500，记录 request_id 便于排查，不泄露内部细节。"""
+    request_id = getattr(request.state, "request_id", "-")
+    logger.exception("unhandled error request_id=%s", request_id)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "internal server error", "request_id": request_id},
+    )
 
 
 @app.get("/health", tags=["meta"])
 async def health() -> dict[str, str]:
-    """健康检查，附带当前 LLM 模式与认证状态便于排查。"""
+    """健康检查（liveness），附带当前 LLM 模式与认证状态便于排查。"""
     return {
         "status": "ok",
         "llm_mode": settings.llm_mode,
@@ -63,9 +234,44 @@ async def health() -> dict[str, str]:
     }
 
 
+@app.get("/metrics", tags=["meta"])
+async def metrics(store: StoreDep) -> dict[str, dict[str, int]]:
+    """运维指标：全局 run 计数按 status 聚合（免认证，供 Prometheus/Grafana 抓取）。"""
+    return {"runs_by_status": await store.count_runs_by_status()}
+
+
+@app.get("/health/ready", tags=["meta"])
+async def health_ready(store: StoreDep) -> JSONResponse:
+    """就绪探活（readiness）：实际探测 store 连接与 LLM 配置，整体不就绪返回 503。
+
+    供编排系统（K8s / 负载均衡）区分“服务起不来”与“依赖未就绪”：
+    - store：轻量查询验证 DB 连接可用；
+    - llm：校验所选模式的凭证完备（不发起真实调用）。
+    """
+    checks: dict[str, str] = {}
+    try:
+        await store.list_agents("__readiness__")  # 租户不存在返回空，验证连接
+        checks["store"] = "ok"
+    except Exception as exc:  # pragma: no cover - 依赖故障路径
+        checks["store"] = f"error: {type(exc).__name__}"
+    try:
+        settings.require_llm_creds()
+        checks["llm"] = "ok"
+    except ValueError as exc:
+        checks["llm"] = f"misconfigured: {exc}"
+    ready = all(v == "ok" for v in checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503, content={"ready": ready, "checks": checks}
+    )
+
+
 app.include_router(agents.router)
 app.include_router(runs.router)
 app.include_router(teams.router)
 app.include_router(orchestration.router)
 app.include_router(skills.router)
+app.include_router(tools.router)
+app.include_router(mcp_servers.router)
+app.include_router(webhook_tools.router)
+app.include_router(tenants.router)
 app.include_router(ui.router)

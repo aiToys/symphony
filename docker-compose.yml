@@ -1,0 +1,40 @@
+# docker compose up -d
+# 默认以 Postgres 为存储后端启动完整服务栈（app + db）。
+# 请先复制 .env.example 为 .env 并按需修改（API_KEYS、LLM_MODE、凭证等）。
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-symphony}
+      # 密码必须经 .env 注入（不硬编码弱口令）；未设置则启动失败
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required (set in .env)}
+      POSTGRES_DB: ${POSTGRES_DB:-symphony}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-symphony}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # 不向宿主机暴露 5432：仅 app 容器经内网访问，防弱口令未授权访问
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      STORAGE_BACKEND: postgres
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-symphony}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-symphony}
+      # 其余配置从 .env 注入（API_KEYS / LLM_MODE / 凭证等）
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - appdata:/data
+
+volumes:
+  pgdata:
+  appdata:

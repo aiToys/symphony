@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+    pull_request:
+      branches: [main]
 
 jobs:
   lint:
@@ -19,7 +19,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev || uv sync
+        run: uv sync  # uv 默认安装 dev 依赖组（[dependency-groups].dev）
 
       - name: Ruff check
         run: uv run ruff check .
@@ -27,8 +27,52 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check .
 
+      - name: Mypy type check
+        run: uv run mypy
+
+      - name: Audit dependencies
+        run: uv run --with pip-audit pip-audit
+
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run tests with coverage
+        # 覆盖率门禁：低于 85% 则失败，防止核心路径回归静默丢失
+        run: uv run pytest --cov=symphony --cov-report=term-missing --cov-fail-under=85
+
+  postgres:
+    # 验证 PostgresStore 的方言无关性承诺（与 SQLiteStore 共享 CRUD 逻辑）
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: symphony
+          POSTGRES_PASSWORD: symphony
+          POSTGRES_DB: symphony
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U symphony"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      POSTGRES_TEST_URL: postgresql+asyncpg://symphony:symphony@localhost:5432/symphony
     steps:
       - uses: actions/checkout@v4
 
@@ -41,5 +85,5 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Run tests
-        run: uv run pytest -q
+      - name: Run PostgresStore tests
+        run: uv run pytest tests/test_postgres_store.py -v
