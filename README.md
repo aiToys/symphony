@@ -5,6 +5,19 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![CI](https://github.com/aitoys/symphony/actions/workflows/ci.yml/badge.svg)](https://github.com/aitoys/symphony/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/symphony-platform.svg)](https://pypi.org/project/symphony-platform/)
+
+## 控制台预览
+
+内置 Web 控制台（`/ui`，纯 HTML/JS 无构建）：登录 → 总览 → 租户/用户/成员管理（按角色门控）。
+
+| 总览 Dashboard | 租户管理（超管） | 用户管理（超管） |
+|---|---|---|
+| ![Dashboard](docs/img/dashboard.png) | ![Tenants](docs/img/tenants.png) | ![Users](docs/img/users.png) |
+
+| 成员管理（owner） | 个人中心（改密） |
+|---|---|
+| ![Members](docs/img/members.png) | ![Profile](docs/img/profile.png) |
 
 ## 特性
 
@@ -19,8 +32,8 @@
   - 多 skill 挂载，namespace 冲突隔离，priority 合并
 - **多 LLM provider**：mock（零配置）/ OpenAI / Anthropic / OpenAI 兼容网关，惰性加载
 - **持久化**：SQLite（文件级，重启不丢，默认）/ 内存（开发）/ Postgres（生产），可配置切换
-- **多租户隔离**：`X-Tenant-ID` 行级隔离
-- **API Key 认证**：可选启用（为空则关闭，开发友好）
+- **多租户隔离**：`X-Tenant-ID` 行级隔离 + 严格准入（未注册租户 404）
+- **认证与权限**：人类登录（邮箱+密码，opaque session token，即时吊销）+ 机器 API key（绑定租户）；三级角色（platform_admin / owner / member），登录限流防爆破
 - **同步 / 异步执行**：sync 阻塞返回 / async 入队轮询
 - **工具生态（三层）**：内置工具 + 自定义 webhook 工具（HTTP 接口包装为 agent 工具，JSON Schema 描述参数）+ MCP server 接入（动态加载，复用整个 MCP 生态：github / filesystem / 向量检索…）
 - **多轮会话**：`thread_id` 跨 run 共享历史（checkpointer 单例）；`GET /runs?thread_id=` 按会话聚合
@@ -73,6 +86,13 @@ uv run uvicorn symphony.main:app --reload
 
 - 控制台：http://localhost:8000/ui
 - API 文档：http://localhost:8000/docs
+
+或从 PyPI 安装后直接起服务：
+
+```bash
+pip install symphony-platform
+symphony                 # = uvicorn symphony.main:app（读 HOST/PORT 环境变量）
+```
 
 或 Docker 一键启动：
 
@@ -273,6 +293,28 @@ LangGraph ReAct Agent（单 agent / supervisor / pipeline / fan-out）
 | `Executor` | InMemoryExecutor（asyncio） | ArqExecutor + Redis（跨进程可恢复） |
 | `Checkpointer` | MemorySaver | PostgresSaver（任务可恢复） |
 | `Skill` | 代码内置 + 动态配置 | skill 市场、跨租户共享 |
+
+## 部署
+
+**生产**推荐 Docker + Postgres：
+
+```bash
+docker compose up -d            # Postgres 后端，见 docker-compose.yml
+```
+
+**在线 Demo**（Fly.io，零凭证 mock LLM）：
+
+```bash
+fly launch --no-deploy          # 用仓库自带 fly.toml
+fly volumes create symphony_data --size 1
+fly deploy
+fly secrets set ADMIN_PASSWORD=<改一个 demo 超管密码>
+```
+
+部署要点：
+- 生产置 `EXPOSE_DOCS=false` 收敛攻击面；至少配 `API_KEYS`（租户级）或 `ADMIN_API_KEYS`（管理面）
+- 多 worker 部署需用 Postgres 后端 + 外部登录限流（Redis），进程内限流仅单 worker 有效
+- SQLite 后端适合单机/Demo；Postgres 适合生产与水平扩展
 
 ## 测试
 

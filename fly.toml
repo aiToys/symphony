@@ -1,0 +1,45 @@
+# Symphony 在线 Demo · Fly.io 配置
+#
+# 部署：
+#   fly launch --no-deploy        # 首次：创建应用（拒绝生成新 fly.toml，用本文件）
+#   fly volumes create symphony_data --size 1   # SQLite 持久卷
+#   fly deploy
+#   fly secrets set ADMIN_PASSWORD=<demo-只读超管密码>
+#
+# Demo 策略：mock LLM（零凭证、零费用）、SEED_DEMO_DATA=true（开箱即演示）、
+# auth 开启（demo@symphony.local / demo12345 可登录）。沙箱数据每次 redeploy 重置。
+
+app = "symphony-demo"
+primary_region = "nrt"            # 东京；按目标受众调整
+
+[build]
+dockerfile = "Dockerfile"
+
+[http_service]
+internal_port = 8000
+force_https = true
+auto_stop_machines = true         # 无流量自动停机（demo 省钱；冷启动 ~5s）
+auto_start_machines = true
+min_machines_running = 0
+
+[http_service.concurrency]
+type = "requests"
+soft_limit = 50
+hard_limit = 100
+
+# 持久卷：SQLite 文件（demo 数据跨重启保留；重新部署镜像不丢）
+[[mounts]]
+source = "symphony_data"
+destination = "/data"
+
+[env]
+LLM_MODE = "mock"
+STORAGE_BACKEND = "sqlite"
+SQLITE_PATH = "/data/symphony.db"
+SEED_DEMO_DATA = "true"
+EXPOSE_DOCS = "false"
+HOST = "0.0.0.0"
+PORT = "8000"
+# demo 用户（seed 自动建 owner）：demo@symphony.local / demo12345
+TENANTS = "demo-tenant"
+ADMIN_EMAIL = "demo@symphony.local"

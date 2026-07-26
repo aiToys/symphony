@@ -1,5 +1,5 @@
 [project]
-name = "symphony"
+name = "symphony-platform"
 version = "0.1.0"
 description = "现代化 agent 协作平台：单/多 agent 编排、Skill 能力包、多租户、可持久化"
 readme = "README.md"
@@ -41,6 +41,10 @@ Homepage = "https://github.com/aitoys/symphony"
 Repository = "https://github.com/aitoys/symphony"
 Issues = "https://github.com/aitoys/symphony/issues"
 Changelog = "https://github.com/aitoys/symphony/blob/main/CHANGELOG.md"
+
+# 控制台入口：pip install symphony-platform 后可直接 `symphony` 起服务
+[project.scripts]
+symphony = "symphony.main:run"
 
 [dependency-groups]
 dev = [

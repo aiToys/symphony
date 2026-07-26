@@ -49,6 +49,9 @@ e2e-*.png
 *-dashboard.png
 *-verified.png
 *-ui.png
+# README 文档截图入库（docs/img/），其余 png 仍忽略
+!docs/img/
+!docs/img/*.png
 
 # OS
 Thumbs.db

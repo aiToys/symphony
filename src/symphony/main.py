@@ -241,7 +241,7 @@ async def health() -> dict[str, str]:
         "status": "ok",
         "llm_mode": settings.llm_mode,
         "storage": settings.storage_backend,
-        "auth_enabled": "on" if settings.api_keys_set else "off",
+        "auth_enabled": "on" if (settings.api_keys_set or settings.admin_api_keys_set) else "off",
     }
 
 
@@ -289,3 +289,19 @@ app.include_router(users.router)
 app.include_router(memberships.router)
 app.include_router(auth.router)
 app.include_router(ui.router)
+
+
+def run() -> None:
+    """控制台入口（``symphony`` 命令）：编程式启动 uvicorn，读 settings.host/port。
+
+    供 ``[project.scripts]`` 与 ``python -m symphony`` 复用；生产部署仍推荐
+    直接 ``uvicorn symphony.main:app --host 0.0.0.0 --port 8000`` 以获得调优旋钮。
+    """
+    import uvicorn
+
+    uvicorn.run(
+        "symphony.main:app",
+        host=settings.host,
+        port=settings.port,
+        log_config=None,  # 复用应用层 JSON 日志（main 模块已配置 basicConfig）
+    )
