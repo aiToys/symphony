@@ -133,10 +133,59 @@ STORAGE_BACKEND=sqlite      # memory | sqlite | postgres
 SQLITE_PATH=symphony.db
 DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/symphony
 
-API_KEYS=                   # 逗号分隔；为空则关闭认证。支持 key:tenant 绑定（key 仅限指定租户）
+# 认证（任一非空即开启认证；均为空=开发模式免认证）
+API_KEYS=                   # 租户级 key，支持 key:tenant 绑定（key 仅限指定租户）
+ADMIN_API_KEYS=             # 管理 key（保护 /tenants /users，不绑租户；与 API_KEYS 物理隔离）
 ALLOW_UNBOUND_KEY=false     # 裸 key（无 :tenant）默认拒绝；置 true 才放行（兼容旧模式）
 EXPOSE_DOCS=true            # 是否暴露 /docs /redoc /openapi.json；生产建议 false
+
+# 用户体系（人类登录）
+ADMIN_EMAIL=                # 启动 upsert 首个平台超管（配合 ADMIN_PASSWORD）
+ADMIN_PASSWORD=
+SESSION_TTL_DAYS=7          # session token 有效期
+LOGIN_MAX_ATTEMPTS=10       # 登录失败限流：窗口内上限
+LOGIN_WINDOW_SECS=600       # 登录失败限流：窗口秒数
+
+TENANTS=                    # 启动 bootstrap 租户清单，如 acme,globex:Globex Ltd.
 ```
+
+## 用户与权限
+
+Symphony 同时支持「机器」与「人」两条凭证通道：
+
+- **机器通道**：租户级 `API_KEY`（`X-API-Key` 头，绑定租户）与管理 `ADMIN_API_KEY`（服务间凭证）。原样保留。
+- **人类通道**：邮箱 + 密码登录，签发 opaque session token（`Authorization: Bearer`），存 store 可即时吊销。
+
+### 三级角色
+
+| 角色 | 范围 | 能力 |
+|---|---|---|
+| `platform_admin` | 全局 | 管理 `/tenants`、`/users`（建/禁用/重置密码） |
+| `owner` | 本租户 | 管理本租户成员（邀请/改角色/移除） |
+| `member` | 本租户 | 访问本租户业务数据（agents/runs/…） |
+
+### 登录与 demo 凭据
+
+开箱即演示模式下，`demo-tenant` 预置一个 owner 用户：
+
+```
+邮箱：demo@symphony.local
+密码：demo12345
+```
+
+首个平台超管可用 env 引导（幂等 upsert，已存在则跳过）：
+
+```dotenv
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=change-me-on-first-login
+```
+
+### 安全要点
+
+- 登录恒定时间校验，用户不存在与密码错均返回 401（不泄漏账号存在性）
+- 登录失败按 email 滑窗限流（`LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECS`），达上限 429
+- 改密 / 禁用用户 → 该用户全部存量 session 立即失效（无需等过期）
+- 自助改密（`POST /auth/password`）成功后续发新 token，当前会话无感续期，其他设备被踢下线
 
 ## API
 
@@ -146,6 +195,13 @@ EXPOSE_DOCS=true            # 是否暴露 /docs /redoc /openapi.json；生产�
 |---|---|---|
 | GET | `/health` | 健康检查（liveness，免认证） |
 | GET | `/health/ready` | 就绪探活（探测 store/llm，不就绪 503） |
+| POST | `/auth/login` | 邮箱+密码登录，签发 session token |
+| POST | `/auth/logout` | 吊销当前 token |
+| POST | `/auth/password` | 自助改密（旧密码→新密码，续发新 token） |
+| GET | `/auth/me` | 当前用户与所属租户（memberships） |
+| GET/POST/PATCH | `/users[/{id}]` | 用户管理（platform_admin：建/禁用/重置密码） |
+| GET/POST/GET/PUT | `/tenants[/{id}]` | 租户管理（platform_admin：建/查询/改状态） |
+| GET/POST/PUT/DELETE | `/tenants/{tid}/memberships[/{uid}]` | 成员管理（owner：邀请/改角色/移除） |
 | POST | `/agents` | 创建 agent（name + system_prompt + tools + skill_ids + model） |
 | GET | `/agents` | 列出当前租户的 agents |
 | GET | `/agents/{id}` | 查询 agent 配置 |

@@ -60,7 +60,8 @@ function saveConfig() {
   state.config = { tenant, apikey, token: state.config.token || "" };
   pushTenantHistory(tenant);
   toast(`已切换到租户「${tenant}」`, "success");
-  // 切换租户后立即刷新当前页，让新租户数据可见
+  // 切换租户后刷新 nav（owner 状态可能变）+ 当前页数据
+  renderNav();
   if (typeof navigate === "function") navigate(state.route);
 }
 
@@ -85,6 +86,7 @@ async function doLogin() {
     state.memberships = data.memberships || [];
     hideLogin();
     renderUser();
+    renderNav();
     navigate("dashboard");
     toast(`欢迎，${data.user.email}`, "success");
   } catch (e) { toast("登录请求失败", "error"); }
@@ -97,6 +99,7 @@ function doLogout() {
   state.user = null;
   state.memberships = [];
   renderUser();
+  renderNav();
   showLogin();
 }
 
@@ -114,16 +117,44 @@ function renderUser() {
 
 async function refreshMemberships() {
   // 已登录则用 /auth/me 刷新可切换租户；驱动租户下拉
-  if (!state.config.token) { loadRegisteredTenants(); return; }
+  if (!state.config.token) { loadRegisteredTenants(); renderNav(); return; }
   try {
     const me = await api("GET", "/auth/me");
     state.user = me.user;
     state.memberships = me.memberships || [];
     renderUser();
+    renderNav();
     const dl = $("#tenantHistory");
     const opts = (me.memberships || []).map(m => `<option value="${esc(m.tenant_id)}">`).join("");
     dl.innerHTML = opts || loadTenantHistory().map(t => `<option value="${esc(t)}">`).join("");
-  } catch { loadRegisteredTenants(); }
+  } catch { loadRegisteredTenants(); renderNav(); }
+}
+
+// ---------- 角色门控（L3 管理面）----------
+// 前端门控仅为 UX；安全由后端依赖（PlatformAdminDep / OwnerDep）强制。
+function isPlatformAdmin() { return !!state.user?.is_platform_admin; }
+function currentTenant() { return state.config.tenant || "demo-tenant"; }
+function isOwnerOfCurrentTenant() {
+  const t = currentTenant();
+  return (state.memberships || []).some(m => m.tenant_id === t && m.role === "owner");
+}
+function canAccess(route) {
+  if (route === "tenants" || route === "users") return isPlatformAdmin();
+  if (route === "members") return isOwnerOfCurrentTenant();
+  if (route === "profile") return !!state.user;
+  return true;
+}
+function renderNav() {
+  // 按角色 show/hide 带数据角色的 nav 项；未登录（devmode）管理面一律隐藏
+  const loggedIn = !!state.user;
+  $$(".nav-item[data-role]").forEach(el => {
+    const role = el.dataset.role;
+    let show = false;
+    if (role === "admin") show = isPlatformAdmin();
+    else if (role === "owner") show = loggedIn && isOwnerOfCurrentTenant();
+    else if (role === "user") show = loggedIn;
+    el.style.display = show ? "" : "none";
+  });
 }
 function headers() {
   const h = { "Content-Type": "application/json", "X-Tenant-ID": state.config.tenant || "demo-tenant" };
@@ -206,6 +237,10 @@ const routes = {
   tools: { title: "工具", sub: "内置工具 / MCP Servers / Webhook 工具", render: renderTools },
   runs: { title: "Runs", sub: "运行记录与步骤追踪", render: renderRuns },
   collaborate: { title: "协作", sub: "多 agent 编排", render: renderCollaborate },
+  tenants: { title: "租户管理", sub: "平台租户（超管）", render: renderTenants },
+  users: { title: "用户管理", sub: "平台用户（超管）", render: renderUsers },
+  members: { title: "成员管理", sub: "当前租户成员（owner）", render: renderMembers },
+  profile: { title: "个人中心", sub: "账号信息与改密", render: renderProfile },
   settings: { title: "设置", sub: "平台配置", render: renderSettings },
 };
 
@@ -220,6 +255,11 @@ function navigate(route) {
   const r = routes[route];
   $("#pageTitle").textContent = r.title;
   $("#pageSub").textContent = r.sub;
+  // 角色门控：无权路由显示空态（后端亦 403 兜底）
+  if (!canAccess(route)) {
+    $("#view").innerHTML = emptyState("无权限", "当前账号无权访问此页面");
+    return;
+  }
   r.render();
 }
 
@@ -767,6 +807,161 @@ async function renderSettings() {
       <div class="row"><span class="muted">当前 Tenant</span><span class="mono">${esc(state.config.tenant || "demo-tenant")}</span></div>
     </div>`;
   } catch {}
+}
+
+// ==================== L3 管理面 ====================
+// 危险操作统一确认模态
+function confirmAction(title, bodyHtml, onConfirm) {
+  modal(title, `${bodyHtml}<div class="form-actions" style="margin-top:14px"><button class="btn btn-ghost" onclick="closeModal()">取消</button> <button class="btn btn-primary" id="_confirmOk">确认</button></div>`);
+  $("#_confirmOk").onclick = () => { closeModal(); onConfirm(); };
+}
+
+// ---------- 个人中心 ----------
+async function renderProfile() {
+  $("#view").innerHTML = `<div class="card"><div class="card-head"><h3>账号信息</h3></div><div id="profInfo" class="card-body">加载中…</div></div>
+    <div class="card"><div class="card-head"><h3>修改密码</h3></div><div class="card-body"><form id="pwForm" onsubmit="return doChangePassword(event)">
+      <div class="form-field"><label>当前密码</label><input id="pwOld" type="password" autocomplete="current-password" required></div>
+      <div class="form-field"><label>新密码（≥8 位）</label><input id="pwNew" type="password" autocomplete="new-password" required minlength="8"></div>
+      <div class="form-field"><label>确认新密码</label><input id="pwNew2" type="password" autocomplete="new-password" required minlength="8"></div>
+      <div class="form-actions"><button class="btn btn-primary" type="submit">更新密码</button></div>
+      <p class="muted" style="margin-top:8px;font-size:12px">改密后其他设备的登录将立即失效；当前会话自动续期，无需重登。</p>
+    </form></div></div>`;
+  try {
+    const me = await api("GET", "/auth/me");
+    const u = me.user;
+    const ms = me.memberships || [];
+    $("#profInfo").innerHTML = `<div class="kv"><span>邮箱</span><b>${esc(u.email)}</b></div>
+      <div class="kv"><span>角色</span><b>${u.is_platform_admin ? "平台超管" : "普通用户"}</b></div>
+      <div class="kv"><span>状态</span><b>${badge(u.status)}</b></div>
+      <div class="kv" style="flex-direction:column;align-items:stretch"><span>所属租户</span>
+        ${ms.length ? `<table class="table"><thead><tr><th>租户</th><th>角色</th></tr></thead><tbody>${ms.map(m => `<tr><td class="mono">${esc(m.tenant_id)}</td><td>${badge(m.role)}</td></tr>`).join("")}</tbody></table>` : `<span class="muted">无</span>`}
+      </div>`;
+  } catch (e) { $("#profInfo").innerHTML = failState(e?.message); }
+}
+
+async function doChangePassword(ev) {
+  ev.preventDefault();
+  const oldP = $("#pwOld").value, newP = $("#pwNew").value, new2 = $("#pwNew2").value;
+  if (newP !== new2) { toast("两次新密码不一致", "error"); return false; }
+  if (newP.length < 8) { toast("新密码至少 8 位", "error"); return false; }
+  try {
+    const data = await api("POST", "/auth/password", { old_password: oldP, new_password: newP });
+    sessionStorage.setItem("symphony_token", data.token);
+    state.config.token = data.token;
+    state.user = data.user;
+    renderUser();
+    $("#pwForm").reset();
+    toast("密码已更新", "success");
+  } catch (e) { /* api 已 toast */ }
+  return false;
+}
+
+// ---------- 租户管理（超管）----------
+async function renderTenants() {
+  $("#view").innerHTML = `<div class="toolbar"><div class="toolbar-left"></div><button class="btn btn-primary" onclick="showCreateTenant()">+ 创建租户</button></div><div class="card"><div id="tenantsList" class="card-body">加载中…</div></div>`;
+  try {
+    const list = await api("GET", "/tenants");
+    if (!list.length) { $("#tenantsList").innerHTML = emptyState("暂无租户", "点击「创建租户」"); return; }
+    $("#tenantsList").innerHTML = `<table class="table"><thead><tr><th>ID</th><th>名称</th><th>状态</th><th>创建时间</th><th></th></tr></thead><tbody>${list.map(t => `<tr><td class="id-cell">${short(t.id)} <button class="icon-btn copy-btn" title="复制" onclick="copy('${t.id}')">⧉</button></td><td><b>${esc(t.name)}</b></td><td>${badge(t.status)}</td><td class="mono-sm">${fmtTime(t.created_at)}</td><td>${t.status === "disabled" ? `<button class="btn btn-ghost btn-sm" onclick="toggleTenant('${t.id}','active')">启用</button>` : `<button class="btn btn-ghost btn-sm" onclick="toggleTenant('${t.id}','disabled')">禁用</button>`}</td></tr>`).join("")}</tbody></table>`;
+  } catch (e) { $("#tenantsList").innerHTML = failState(e?.message); }
+}
+function showCreateTenant() {
+  modal("创建租户", `<div class="form-field"><label>ID（可选，留空自动生成）</label><input id="tnId" placeholder="如 acme"></div>
+    <div class="form-field"><label>名称</label><input id="tnName" placeholder="Acme Ltd."></div>
+    <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">取消</button> <button class="btn btn-primary" onclick="createTenant()">创建</button></div>`);
+}
+async function createTenant() {
+  const id = $("#tnId").value.trim(), name = $("#tnName").value.trim();
+  if (!name) { toast("请填名称", "error"); return; }
+  try {
+    const body = { name };
+    if (id) body.id = id;
+    await api("POST", "/tenants", body);
+    closeModal(); toast("租户已创建", "success"); renderTenants();
+  } catch (e) {}
+}
+function toggleTenant(id, status) {
+  const verb = status === "disabled" ? "禁用" : "启用";
+  confirmAction(`${verb}租户`, `<p>确认${verb}租户 <b>${esc(id)}</b>？</p>${status === "disabled" ? '<p class="muted">禁用后该租户的请求将被拒绝（403）。</p>' : ""}`, async () => {
+    try { await api("PUT", `/tenants/${id}`, { name: id, status }); toast(`已${verb}`, "success"); renderTenants(); } catch (e) {}
+  });
+}
+
+// ---------- 用户管理（超管）----------
+async function renderUsers() {
+  $("#view").innerHTML = `<div class="toolbar"><div class="toolbar-left"></div><button class="btn btn-primary" onclick="showCreateUser()">+ 创建用户</button></div><div class="card"><div id="usersList" class="card-body">加载中…</div></div>`;
+  try {
+    const list = await api("GET", "/users");
+    if (!list.length) { $("#usersList").innerHTML = emptyState("暂无用户", "点击「创建用户」"); return; }
+    $("#usersList").innerHTML = `<table class="table"><thead><tr><th>邮箱</th><th>角色</th><th>状态</th><th>创建时间</th><th></th></tr></thead><tbody>${list.map(u => `<tr><td><b>${esc(u.email)}</b></td><td>${u.is_platform_admin ? '<span class="badge badge-completed">超管</span>' : '<span class="badge badge-queued">用户</span>'}</td><td>${badge(u.status)}</td><td class="mono-sm">${fmtTime(u.created_at)}</td><td>${u.status === "disabled" ? `<button class="btn btn-ghost btn-sm" onclick="toggleUser('${u.id}','active')">启用</button>` : `<button class="btn btn-ghost btn-sm" onclick="toggleUser('${u.id}','disabled')">禁用</button>`} <button class="btn btn-ghost btn-sm" onclick="showResetPassword('${u.id}')">重置密码</button></td></tr>`).join("")}</tbody></table>`;
+  } catch (e) { $("#usersList").innerHTML = failState(e?.message); }
+}
+function showCreateUser() {
+  modal("创建用户", `<div class="form-field"><label>邮箱</label><input id="usEmail" placeholder="user@x.com"></div>
+    <div class="form-field"><label>密码（≥8 位）</label><input id="usPassword" type="password" minlength="8"></div>
+    <div class="form-field"><label><input type="checkbox" id="usAdmin"> 平台超管</label></div>
+    <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">取消</button> <button class="btn btn-primary" onclick="createUser()">创建</button></div>`);
+}
+async function createUser() {
+  const email = $("#usEmail").value.trim(), password = $("#usPassword").value;
+  if (!email || password.length < 8) { toast("邮箱必填且密码 ≥8 位", "error"); return; }
+  try {
+    await api("POST", "/users", { email, password, is_platform_admin: $("#usAdmin").checked });
+    closeModal(); toast("用户已创建", "success"); renderUsers();
+  } catch (e) {}
+}
+function toggleUser(id, status) {
+  const verb = status === "disabled" ? "禁用" : "启用";
+  confirmAction(`${verb}用户`, `<p>确认${verb}用户 <b>${esc(id)}</b>？</p>${status === "disabled" ? '<p class="muted">禁用后该用户的全部 session 立即失效。</p>' : ""}`, async () => {
+    try { await api("PATCH", `/users/${id}`, { status }); toast(`已${verb}`, "success"); renderUsers(); } catch (e) {}
+  });
+}
+function showResetPassword(id) {
+  modal("重置密码", `<p>为用户 <b>${esc(id)}</b> 设置新密码（≥8 位）：</p>
+    <div class="form-field"><input id="rpNew" type="password" placeholder="新密码" minlength="8"></div>
+    <p class="muted" style="font-size:12px">重置后该用户全部 session 立即失效。</p>
+    <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">取消</button> <button class="btn btn-primary" onclick="resetPassword('${id}')">重置</button></div>`);
+}
+async function resetPassword(id) {
+  const pw = $("#rpNew").value;
+  if (pw.length < 8) { toast("新密码至少 8 位", "error"); return; }
+  try { await api("PATCH", `/users/${id}`, { password: pw }); closeModal(); toast("密码已重置", "success"); } catch (e) {}
+}
+
+// ---------- 成员管理（owner）----------
+async function renderMembers() {
+  const tid = currentTenant();
+  $("#view").innerHTML = `<div class="toolbar"><div class="toolbar-left"><span class="muted">租户：${esc(tid)}</span></div><button class="btn btn-primary" onclick="showAddMember()">+ 邀请成员</button></div><div class="card"><div id="membersList" class="card-body">加载中…</div></div>`;
+  try {
+    const list = await api("GET", `/tenants/${tid}/memberships`);
+    if (!list.length) { $("#membersList").innerHTML = emptyState("暂无成员", "点击「邀请成员」"); return; }
+    $("#membersList").innerHTML = `<table class="table"><thead><tr><th>邮箱</th><th>角色</th><th>加入时间</th><th></th></tr></thead><tbody>${list.map(m => `<tr><td><b>${esc(m.user_email || m.user_id)}</b></td><td>${badge(m.role)}</td><td class="mono-sm">${fmtTime(m.created_at)}</td><td><button class="btn btn-ghost btn-sm" onclick="showChangeRole('${m.user_id}','${m.role}')">改角色</button> <button class="btn btn-ghost btn-sm" onclick="removeMember('${m.user_id}')">移除</button></td></tr>`).join("")}</tbody></table>`;
+  } catch (e) { $("#membersList").innerHTML = failState(e?.message); }
+}
+function showAddMember() {
+  const tid = currentTenant();
+  modal("邀请成员", `<p>将已有用户加入租户 <b>${esc(tid)}</b>：</p>
+    <div class="form-field"><label>用户邮箱</label><input id="amEmail" placeholder="user@x.com"></div>
+    <div class="form-field"><label>角色</label><select id="amRole"><option value="member">member</option><option value="owner">owner</option></select></div>
+    <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">取消</button> <button class="btn btn-primary" onclick="addMember()">邀请</button></div>`);
+}
+async function addMember() {
+  const user_email = $("#amEmail").value.trim(), role = $("#amRole").value;
+  if (!user_email) { toast("请填邮箱", "error"); return; }
+  try { await api("POST", `/tenants/${currentTenant()}/memberships`, { user_email, role }); closeModal(); toast("成员已加入", "success"); renderMembers(); } catch (e) {}
+}
+function showChangeRole(uid, cur) {
+  modal("修改角色", `<div class="form-field"><label>角色</label><select id="crRole"><option value="member" ${cur === "member" ? "selected" : ""}>member</option><option value="owner" ${cur === "owner" ? "selected" : ""}>owner</option></select></div>
+    <div class="form-actions"><button class="btn btn-ghost" onclick="closeModal()">取消</button> <button class="btn btn-primary" onclick="changeRole('${uid}')">保存</button></div>`);
+}
+async function changeRole(uid) {
+  const role = $("#crRole").value;
+  try { await api("PUT", `/tenants/${currentTenant()}/memberships/${uid}`, { role }); closeModal(); toast("角色已更新", "success"); renderMembers(); } catch (e) {}
+}
+function removeMember(uid) {
+  confirmAction("移除成员", `<p>确认从当前租户移除成员 <b>${esc(uid)}</b>？</p>`, async () => {
+    try { await api("DELETE", `/tenants/${currentTenant()}/memberships/${uid}`); toast("已移除", "success"); renderMembers(); } catch (e) {}
+  });
 }
 
 async function init() {

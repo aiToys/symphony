@@ -8,7 +8,12 @@ from functools import lru_cache
 from fastapi import APIRouter, HTTPException, Request, status
 
 from symphony.api.deps import StoreDep, current_principal
-from symphony.api.schemas import LoginRequest, MembershipResponse, UserResponse
+from symphony.api.schemas import (
+    ChangePasswordRequest,
+    LoginRequest,
+    MembershipResponse,
+    UserResponse,
+)
 from symphony.config import settings
 from symphony.core.auth import hash_password, verify_password
 from symphony.models.session import Session
@@ -97,6 +102,36 @@ async def logout(request: Request, store: StoreDep) -> dict:
     if auth.lower().startswith("bearer "):
         await store.delete_session(auth[7:].strip())
     return {"ok": True}
+
+
+@router.post("/password")
+async def change_password(req: ChangePasswordRequest, request: Request, store: StoreDep) -> dict:
+    """自助改密：校验旧密码 → 更新 → 清场所有旧 session → 续发新 token。
+
+    旧密码错计入登录限流（按 email，复用 /auth/login 的防爆破）；改密即不信任旧 token，
+    故清场全部 session，仅给当前请求方续发新 token（其他设备被踢下线）。
+    """
+    principal = current_principal(request)
+    if principal.user is None:
+        raise HTTPException(status_code=401, detail="not authenticated")
+    user = principal.user
+    if _login_locked(user.email):
+        raise HTTPException(status_code=429, detail="too many login attempts, try later")
+    if not verify_password(req.old_password, user.password_hash):
+        _record_login_failure(user.email)
+        raise HTTPException(status_code=401, detail="invalid credentials")
+    if user.status == UserStatus.DISABLED:
+        raise HTTPException(status_code=403, detail="user disabled")
+    user.password_hash = hash_password(req.new_password)
+    await store.save_user(user)
+    await store.delete_user_sessions(user.id)
+    _LOGIN_FAILURES.pop(user.email, None)
+    session = Session(
+        user_id=user.id,
+        expires_at=utc_now() + timedelta(days=settings.session_ttl_days),
+    )
+    await store.save_session(session)
+    return {"token": session.token, "user": UserResponse.from_user(user).model_dump()}
 
 
 @router.get("/me")

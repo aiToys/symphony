@@ -135,3 +135,83 @@ def test_login_success_clears_failure_counter(client, store, monkeypatch):
         client.post("/auth/login", json={"email": "ok@x.com", "password": "wrong"}).status_code
         == 401
     )
+
+
+# ---------- 自助改密 POST /auth/password ----------
+def test_change_password_success_issues_new_token(client, store):
+    """成功改密：返回新 token，旧 token 立即失效，新 token 可用。"""
+    create_user(store, email="cp@x.com", password="password123")
+    h = login(client, email="cp@x.com")
+    old_token = h["Authorization"].removeprefix("Bearer ")
+    resp = client.post(
+        "/auth/password",
+        json={"old_password": "password123", "new_password": "newpassword456"},
+        headers=h,
+    )
+    assert resp.status_code == 200, resp.text
+    new_token = resp.json()["token"]
+    assert new_token != old_token
+    # 旧 token 已清场
+    assert client.get("/auth/me", headers=h).status_code == 401
+    # 新 token 可用，且新密码可登录
+    assert (
+        client.get("/auth/me", headers={"Authorization": f"Bearer {new_token}"}).status_code == 200
+    )
+    assert (
+        client.post(
+            "/auth/login", json={"email": "cp@x.com", "password": "newpassword456"}
+        ).status_code
+        == 200
+    )
+
+
+def test_change_password_wrong_old_401(client, store):
+    create_user(store, email="cp2@x.com", password="password123")
+    h = login(client, email="cp2@x.com")
+    resp = client.post(
+        "/auth/password",
+        json={"old_password": "wrong-old", "new_password": "newpassword456"},
+        headers=h,
+    )
+    assert resp.status_code == 401
+
+
+def test_change_password_counts_to_rate_limit(client, store, monkeypatch):
+    """旧密码连续错触发 429（复用登录限流计数）。"""
+    from symphony.config import settings
+
+    monkeypatch.setattr(settings, "login_max_attempts", 3)
+    create_user(store, email="cp3@x.com", password="password123")
+    h = login(client, email="cp3@x.com")
+    body = {"old_password": "wrong", "new_password": "newpassword456"}
+    for _ in range(3):
+        assert client.post("/auth/password", json=body, headers=h).status_code == 401
+    assert client.post("/auth/password", json=body, headers=h).status_code == 429
+
+
+def test_change_password_disabled_user_403(client, store):
+    import asyncio
+
+    from symphony.models.user import UserStatus
+
+    u = create_user(store, email="cp4@x.com", password="password123")
+    h = login(client, email="cp4@x.com")
+    asyncio.run(store.save_user(u.model_copy(update={"status": UserStatus.DISABLED})))
+    # 中间件对 disabled 用户存量 session 直接拒（即时吊销语义）→ 401
+    resp = client.post(
+        "/auth/password",
+        json={"old_password": "password123", "new_password": "newpassword456"},
+        headers=h,
+    )
+    assert resp.status_code in (401, 403)
+
+
+def test_change_password_validates_min_length(client, store):
+    create_user(store, email="cp5@x.com", password="password123")
+    h = login(client, email="cp5@x.com")
+    resp = client.post(
+        "/auth/password",
+        json={"old_password": "password123", "new_password": "short"},
+        headers=h,
+    )
+    assert resp.status_code == 422

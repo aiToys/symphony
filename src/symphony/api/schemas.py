@@ -318,6 +318,16 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=NAME_MAX)
 
 
+class ChangePasswordRequest(BaseModel):
+    """POST /auth/password：自助改密（旧密码 + 新密码）。
+
+    成功后服务端清场该用户全部旧 session 并续发新 token（见路由）。
+    """
+
+    old_password: str = Field(min_length=1, max_length=NAME_MAX)
+    new_password: str = Field(min_length=8, max_length=NAME_MAX)
+
+
 class CreateUserRequest(BaseModel):
     email: EmailField = Field(max_length=NAME_MAX)
     password: str = Field(min_length=8, max_length=NAME_MAX)
