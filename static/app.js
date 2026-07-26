@@ -3,7 +3,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const state = { route: "dashboard", agents: [], runs: [], skills: [], mcpServers: [], webhookTools: [], builtinTools: [], config: loadConfig() };
+const state = { route: "dashboard", agents: [], runs: [], skills: [], mcpServers: [], webhookTools: [], builtinTools: [], config: loadConfig(), user: null, memberships: [] };
 
 // tenant 持久化于 localStorage（长期有效）；API Key 仅存 sessionStorage，
 // 标签页关闭即清除，降低被 XSS 窃取后的持久泄露面
@@ -11,6 +11,7 @@ function loadConfig() {
   let cfg = {};
   try { cfg = JSON.parse(localStorage.getItem("symphony") || "{}"); } catch { cfg = {}; }
   try { cfg.apikey = sessionStorage.getItem("symphony_apikey") || ""; } catch { /* ignore */ }
+  try { cfg.token = sessionStorage.getItem("symphony_token") || ""; } catch { /* ignore */ }
   return cfg;
 }
 // 租户历史：localStorage 记忆访问过的租户，供下拉切换（默认含 demo-tenant）
@@ -53,18 +54,81 @@ async function loadRegisteredTenants() {
 }
 function saveConfig() {
   const tenant = $("#tenantInput").value.trim() || "demo-tenant";
-  const apikey = $("#apikeyInput").value.trim();
+  const apikey = $("#apikeyInput")?.value.trim() || "";
   localStorage.setItem("symphony", JSON.stringify({ tenant }));
   try { sessionStorage.setItem("symphony_apikey", apikey); } catch { /* ignore */ }
-  state.config = { tenant, apikey };
+  state.config = { tenant, apikey, token: state.config.token || "" };
   pushTenantHistory(tenant);
   toast(`已切换到租户「${tenant}」`, "success");
   // 切换租户后立即刷新当前页，让新租户数据可见
   if (typeof navigate === "function") navigate(state.route);
 }
+
+function showLogin() { $("#loginView").style.display = "flex"; }
+function hideLogin() { $("#loginView").style.display = "none"; }
+
+async function doLogin() {
+  const email = $("#loginEmail").value.trim();
+  const password = $("#loginPassword").value;
+  if (!email || !password) { toast("请输入邮箱和密码", "error"); return; }
+  try {
+    const resp = await fetch("/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok) { toast(data?.detail || "登录失败", "error"); return; }
+    sessionStorage.setItem("symphony_token", data.token);
+    state.config.token = data.token;
+    state.user = data.user;
+    state.memberships = data.memberships || [];
+    hideLogin();
+    renderUser();
+    navigate("dashboard");
+    toast(`欢迎，${data.user.email}`, "success");
+  } catch (e) { toast("登录请求失败", "error"); }
+}
+
+function doLogout() {
+  api("POST", "/auth/logout").catch(() => {});
+  sessionStorage.removeItem("symphony_token");
+  state.config.token = "";
+  state.user = null;
+  state.memberships = [];
+  renderUser();
+  showLogin();
+}
+
+function renderUser() {
+  const badge = $("#userBadge");
+  const logoutBtn = $("#logoutBtn");
+  if (state.user) {
+    badge.textContent = state.user.email + (state.user.is_platform_admin ? " · 超管" : "");
+    logoutBtn.style.display = "";
+  } else {
+    badge.textContent = "未登录（开发模式）";
+    logoutBtn.style.display = "none";
+  }
+}
+
+async function refreshMemberships() {
+  // 已登录则用 /auth/me 刷新可切换租户；驱动租户下拉
+  if (!state.config.token) { loadRegisteredTenants(); return; }
+  try {
+    const me = await api("GET", "/auth/me");
+    state.user = me.user;
+    state.memberships = me.memberships || [];
+    renderUser();
+    const dl = $("#tenantHistory");
+    const opts = (me.memberships || []).map(m => `<option value="${esc(m.tenant_id)}">`).join("");
+    dl.innerHTML = opts || loadTenantHistory().map(t => `<option value="${esc(t)}">`).join("");
+  } catch { loadRegisteredTenants(); }
+}
 function headers() {
   const h = { "Content-Type": "application/json", "X-Tenant-ID": state.config.tenant || "demo-tenant" };
-  if (state.config.apikey) h["X-API-Key"] = state.config.apikey;
+  if (state.config.token) h["Authorization"] = `Bearer ${state.config.token}`;
+  else if (state.config.apikey) h["X-API-Key"] = state.config.apikey;
   return h;
 }
 
@@ -72,7 +136,12 @@ async function api(method, path, body) {
   const opts = { method, headers: headers() };
   if (body) opts.body = JSON.stringify(body);
   const resp = await fetch(path, opts);
-  if (resp.status === 401) { toast("认证失败：检查 API Key", "error"); throw new Error("auth"); }
+  if (resp.status === 401) {
+    // 有 token 却 401 → session 过期/失效，提示重登；无 token 的 401 是首屏未登录的预期行为，静默
+    // （避免 init 阶段 loadRegisteredTenants 等异步请求触发「认证失败」toast 闪现）
+    if (state.config.token) { toast("认证失败：请重新登录", "error"); }
+    throw new Error("auth");
+  }
   // response body 只能读取一次：先取出，再判断状态，避免二次读取抛错
   const data = await resp.json().catch(() => null);
   if (!resp.ok) { toast(data?.detail || resp.statusText, "error"); throw new Error(data?.detail || resp.statusText); }
@@ -702,11 +771,26 @@ async function renderSettings() {
 
 async function init() {
   $("#tenantInput").value = state.config.tenant || "demo-tenant";
-  $("#apikeyInput").value = state.config.apikey || "";
+  const apikeyEl = $("#apikeyInput");
+  if (apikeyEl) apikeyEl.value = state.config.apikey || "";
   renderTenantHistory();
   loadRegisteredTenants();  // 异步补充已注册租户候选（严格准入）
   pushTenantHistory(state.config.tenant || "demo-tenant");
   $("#saveConfigBtn").onclick = saveConfig;
+  $("#loginSubmit").onclick = doLogin;
+  $("#loginSkip").onclick = () => { hideLogin(); renderUser(); navigate("dashboard"); };
+  $("#logoutBtn").onclick = doLogout;
+  // 登录态判定：有 token 则刷新用户信息，否则开发模式放行（无 key 时）/ 要求登录（开启认证时）
+  if (state.config.token) {
+    refreshMemberships();
+  } else {
+    try {
+      const h = await api("GET", "/health");
+      $("#sbLLM").textContent = h.llm_mode; $("#sbStorage").textContent = h.storage; $("#sbAuth").textContent = h.auth_enabled;
+      if (h.auth_enabled === "on") { showLogin(); renderUser(); return; }  // 认证开启且未登录
+    } catch {}
+    renderUser();
+  }
   $("#modalClose").onclick = closeModal;
   $("#modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
   // nav 现为带 href 的 <a>：拦截默认跳转，走 SPA 路由
@@ -728,12 +812,8 @@ async function init() {
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
-  try {
-    const h = await api("GET", "/health");
-    $("#sbLLM").textContent = h.llm_mode; $("#sbStorage").textContent = h.storage; $("#sbAuth").textContent = h.auth_enabled;
-  } catch {}
   navigate("dashboard");
 }
 
-Object.assign(window, { navigate, showCreateAgent, showEditAgent, createAgent, updateAgent, showAgent, quickRun, submitRun, showRun, pollRun, renderRuns, renderDashboard, renderSkills, renderTools, drawBuiltinTools, drawMcpServers, drawWebhookTools, showCreateSkill, createSkill, showEditSkill, updateSkill, showSkill, deleteSkill, showCreateMcpServer, createMcpServer, showEditMcpServer, updateMcpServer, showMcpServer, deleteMcpServer, showCreateWebhookTool, createWebhookTool, showEditWebhookTool, updateWebhookTool, showWebhookTool, deleteWebhookTool, kvAdd, setMode, submitCollab, closeModal, copy });
+Object.assign(window, { navigate, showCreateAgent, showEditAgent, createAgent, updateAgent, showAgent, quickRun, submitRun, showRun, pollRun, renderRuns, renderDashboard, renderSkills, renderTools, drawBuiltinTools, drawMcpServers, drawWebhookTools, showCreateSkill, createSkill, showEditSkill, updateSkill, showSkill, deleteSkill, showCreateMcpServer, createMcpServer, showEditMcpServer, updateMcpServer, showMcpServer, deleteMcpServer, showCreateWebhookTool, createWebhookTool, showEditWebhookTool, updateWebhookTool, showWebhookTool, deleteWebhookTool, kvAdd, setMode, submitCollab, closeModal, copy, doLogin, doLogout, refreshMemberships });
 init();

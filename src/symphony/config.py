@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     # 未绑定租户的 key（无冒号的裸 key）是否放行：默认拒绝，强制 key:tenant 绑定，
     # 防止"裸 key 泄露即全局超级权限"。仅显式置真时兼容旧模式。
     allow_unbound_key: bool = False
+    # 平台超管 bootstrap：启动 upsert 首个 is_platform_admin 用户（bcrypt 哈希）
+    admin_email: str = ""
+    admin_password: str = ""
+    # session token 生命周期（天）：opaque token 过期阈值
+    session_ttl_days: int = 7
+    # 登录限流：login_window_secs 秒内 login_max_attempts 次失败后返回 429（按 email 计数），
+    # 防 /auth/login 暴力破解。bcrypt 慢（~235ms/次）是天然减速，此为应用层兜底。
+    login_max_attempts: int = 10
+    login_window_secs: int = 600
     # 启动 bootstrap 租户清单：逗号分隔，条目形如 ``id`` 或 ``id:name``（name 缺省回退 id）。
     # 严格准入下，确保首批租户在服务就绪前已存在。
     tenants: str = ""

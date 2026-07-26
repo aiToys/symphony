@@ -23,8 +23,11 @@ from symphony.models.agent import (
     RunStep,
     WebhookToolSpec,
 )
+from symphony.models.membership import Membership
+from symphony.models.session import Session
 from symphony.models.skill import SkillConfig
 from symphony.models.tenant import Tenant
+from symphony.models.user import User
 from symphony.utils import utc_now
 
 
@@ -119,6 +122,40 @@ class Store(Protocol):
 
     async def list_tenants(self) -> list[Tenant]: ...
 
+    # ---- User（顶层实体，无 tenant_id）----
+    async def save_user(self, user: User) -> None: ...
+
+    async def get_user(self, user_id: str) -> User | None: ...
+
+    async def get_user_by_email(self, email: str) -> User | None: ...
+
+    async def list_users(self) -> list[User]: ...
+
+    # ---- Membership（user × tenant 关联）----
+    async def save_membership(self, membership: Membership) -> None: ...
+
+    async def get_membership(self, tenant_id: str, user_id: str) -> Membership | None: ...
+
+    async def list_memberships(self, tenant_id: str) -> list[Membership]: ...
+
+    async def list_memberships_with_user(
+        self, tenant_id: str
+    ) -> list[tuple[Membership, str | None]]:
+        """列租户成员并一次性带出 user email（消除路由层 N+1）。"""
+
+    async def list_user_memberships(self, user_id: str) -> list[Membership]: ...
+
+    async def delete_membership(self, tenant_id: str, user_id: str) -> None: ...
+
+    # ---- Session（顶层 opaque token）----
+    async def save_session(self, session: Session) -> None: ...
+
+    async def get_session(self, token: str) -> Session | None: ...
+
+    async def delete_session(self, token: str) -> None: ...
+
+    async def delete_user_sessions(self, user_id: str) -> None: ...
+
 
 class InMemoryStore:
     """进程内存储实现。
@@ -134,6 +171,9 @@ class InMemoryStore:
         self._webhook_tools: dict[tuple[str, str], WebhookToolSpec] = {}
         # 租户为顶层实体，键即 id（无 tenant_id 复合）
         self._tenants: dict[str, Tenant] = {}
+        self._users: dict[str, User] = {}
+        self._memberships: dict[tuple[str, str], Membership] = {}
+        self._sessions: dict[str, Session] = {}
 
     async def init(self) -> None:
         """内存存储无需初始化。"""
@@ -282,3 +322,64 @@ class InMemoryStore:
 
     async def list_tenants(self) -> list[Tenant]:
         return list(self._tenants.values())
+
+    # ---- User ----
+    async def save_user(self, user: User) -> None:
+        # email 唯一性预检：与 SQLiteStore 的 email unique=True 约束等价
+        # （同 id 再存视为 upsert，不视为冲突）。API 层亦先 get_user_by_email 守门，
+        # 此处为 store 直调路径（seed/测试/竞态兜底）提供对称保护。
+        clash = next(
+            (u for u in self._users.values() if u.email == user.email and u.id != user.id),
+            None,
+        )
+        if clash is not None:
+            raise ValueError(f"duplicate email: {user.email}")
+        self._users[user.id] = user
+
+    async def get_user(self, user_id: str) -> User | None:
+        return self._users.get(user_id)
+
+    async def get_user_by_email(self, email: str) -> User | None:
+        return next((u for u in self._users.values() if u.email == email), None)
+
+    async def list_users(self) -> list[User]:
+        return list(self._users.values())
+
+    # ---- Membership ----
+    async def save_membership(self, membership: Membership) -> None:
+        self._memberships[(membership.tenant_id, membership.user_id)] = membership
+
+    async def get_membership(self, tenant_id: str, user_id: str) -> Membership | None:
+        return self._memberships.get((tenant_id, user_id))
+
+    async def list_memberships(self, tenant_id: str) -> list[Membership]:
+        return [m for m in self._memberships.values() if m.tenant_id == tenant_id]
+
+    async def list_memberships_with_user(
+        self, tenant_id: str
+    ) -> list[tuple[Membership, str | None]]:
+        # 单次遍历 + dict 查询，避免路由层逐成员 get_user 的 N+1
+        return [
+            (m, self._users[m.user_id].email if m.user_id in self._users else None)
+            for m in self._memberships.values()
+            if m.tenant_id == tenant_id
+        ]
+
+    async def list_user_memberships(self, user_id: str) -> list[Membership]:
+        return [m for m in self._memberships.values() if m.user_id == user_id]
+
+    async def delete_membership(self, tenant_id: str, user_id: str) -> None:
+        self._memberships.pop((tenant_id, user_id), None)
+
+    # ---- Session ----
+    async def save_session(self, session: Session) -> None:
+        self._sessions[session.token] = session
+
+    async def get_session(self, token: str) -> Session | None:
+        return self._sessions.get(token)
+
+    async def delete_session(self, token: str) -> None:
+        self._sessions.pop(token, None)
+
+    async def delete_user_sessions(self, user_id: str) -> None:
+        self._sessions = {t: s for t, s in self._sessions.items() if s.user_id != user_id}

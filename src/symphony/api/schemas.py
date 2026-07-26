@@ -5,19 +5,44 @@
 """
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 
 from symphony.models.agent import AgentConfig, MCPServerSpec, Run, RunStatus, WebhookToolSpec
+from symphony.models.membership import Membership, Role
 from symphony.models.skill import SkillConfig, SkillWorkflow
 from symphony.models.tenant import Tenant, TenantStatus
+from symphony.models.user import User, UserStatus
 from symphony.utils import ID_RE, RunMode, uuid_hex
 
 # 公共约束：避免超长输入引发 DoS / 巨额 LLM 费用
 NAME_MAX = 120
 TEXT_MAX = 10_000
 INPUT_MAX = 32_000
+
+
+def _validate_email(v: str) -> str:
+    """宽松邮箱格式校验（defense-in-depth，与 User.email=str 决策一致）。
+
+    故意比 pydantic ``EmailStr``（email-validator 2.x）更宽松：email-validator 会拒绝
+    ``.local`` 等保留 TLD，而本项目的 demo / env-bootstrap 用户使用 ``demo@symphony.local``
+    这类保留 TLD（``User.email`` 为 ``str`` 正因此）。此处只保证基本形状（有 @、域名有点），
+    拒掉明显非法输入（如 ``not-an-email``、``foo``、空串），不阻断保留 TLD。
+    """
+    s = v.strip()
+    if s != v or " " in s:
+        raise ValueError("email must not contain surrounding whitespace")
+    if "@" not in s or s.count("@") != 1:
+        raise ValueError("email must contain exactly one '@'")
+    local, _, domain = s.partition("@")
+    if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
+        raise ValueError("email domain must contain a dot and non-empty local part")
+    return s
+
+
+# 复用类型：所有「人」邮箱入口都用它（与 User.email 的 str 语义对齐，但加形状守门）
+EmailField = Annotated[str, AfterValidator(_validate_email)]
 # Skill params 上限：键数与序列化字节数，防巨型 JSON payload 内存驻留
 PARAMS_MAX_KEYS = 64
 PARAMS_MAX_BYTES = 16_000
@@ -260,10 +285,11 @@ class RunResponse(BaseModel):
 
 # ---------- 租户管理面 ----------
 class CreateTenantRequest(BaseModel):
-    """创建租户：id 可选（指定则支持幂等/bootstrap，须匹配 ID_RE 且全局唯一）。"""
+    """创建租户：id 可选；owner_email 可选（建租户时一并指派首个 owner）。"""
 
     id: str | None = None
     name: str = Field(max_length=NAME_MAX)
+    owner_email: str | None = Field(default=None, max_length=NAME_MAX)
 
 
 class UpdateTenantRequest(BaseModel):
@@ -284,3 +310,72 @@ class TenantResponse(BaseModel):
     @classmethod
     def from_tenant(cls, t: Tenant) -> "TenantResponse":
         return cls(id=t.id, name=t.name, status=t.status, created_at=t.created_at)
+
+
+# ---------- 用户体系（L2）----------
+class LoginRequest(BaseModel):
+    email: EmailField = Field(max_length=NAME_MAX)
+    password: str = Field(min_length=1, max_length=NAME_MAX)
+
+
+class CreateUserRequest(BaseModel):
+    email: EmailField = Field(max_length=NAME_MAX)
+    password: str = Field(min_length=8, max_length=NAME_MAX)
+    is_platform_admin: bool = False
+
+
+class UpdateUserRequest(BaseModel):
+    """PATCH /users/{id}：改密 / 改状态。两字段皆可选，至少给一个。
+
+    改密或置 disabled 会触发该用户存量 session 全部清场（见路由 delete_user_sessions）。
+    """
+
+    password: str | None = Field(default=None, min_length=8, max_length=NAME_MAX)
+    status: UserStatus | None = None
+
+
+class UserResponse(BaseModel):
+    """用户响应：永不暴露 password_hash。"""
+
+    id: str
+    email: str
+    is_platform_admin: bool
+    status: str
+    created_at: datetime
+
+    @classmethod
+    def from_user(cls, u: User) -> "UserResponse":
+        return cls(
+            id=u.id,
+            email=u.email,
+            is_platform_admin=u.is_platform_admin,
+            status=u.status.value,
+            created_at=u.created_at,
+        )
+
+
+class MembershipResponse(BaseModel):
+    tenant_id: str
+    user_id: str
+    role: Role
+    user_email: str | None = None
+    created_at: datetime
+
+    @classmethod
+    def from_membership(cls, m: Membership, email: str | None = None) -> "MembershipResponse":
+        return cls(
+            tenant_id=m.tenant_id,
+            user_id=m.user_id,
+            role=m.role,
+            user_email=email,
+            created_at=m.created_at,
+        )
+
+
+class CreateMembershipRequest(BaseModel):
+    user_email: EmailField = Field(max_length=NAME_MAX)
+    role: Role = Role.MEMBER
+
+
+class UpdateMembershipRequest(BaseModel):
+    role: Role

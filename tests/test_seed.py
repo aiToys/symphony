@@ -111,3 +111,39 @@ async def test_bootstrap_tenants_from_env(monkeypatch):
     await seed_tenants_from_env(store)
     assert len(await store.list_tenants()) == 3
     assert (await store.get_tenant("acme")).name == "Acme Inc."  # 已存在不被覆盖
+
+
+async def test_seed_admin_from_env_upsert(monkeypatch):
+    """env 首超管幂等 upsert。"""
+    from symphony.config import settings
+    from symphony.core.auth import verify_password
+    from symphony.core.seed import seed_admin_from_env
+
+    monkeypatch.setattr(settings, "admin_email", "root@symphony.local")
+    monkeypatch.setattr(settings, "admin_password", "admin12345")
+    store = InMemoryStore()
+    await store.init()
+    await seed_admin_from_env(store)
+    u = await store.get_user_by_email("root@symphony.local")
+    assert u is not None and u.is_platform_admin is True
+    assert verify_password("admin12345", u.password_hash)
+    # 幂等：再次执行不重复、不改密
+    monkeypatch.setattr(settings, "admin_password", "changed")
+    await seed_admin_from_env(store)
+    assert len(await store.list_users()) == 1
+    assert verify_password(
+        "admin12345", (await store.get_user_by_email("root@symphony.local")).password_hash
+    )
+
+
+async def test_seed_demo_user_and_membership():
+    """demo-tenant 预置 demo 用户（owner），登录即可演示。"""
+    from symphony.core.seed import DEMO_USER_EMAIL, seed_demo_data
+
+    store = InMemoryStore()
+    await store.init()
+    await seed_demo_data(store)
+    u = await store.get_user_by_email(DEMO_USER_EMAIL)
+    assert u is not None
+    m = await store.get_membership("demo-tenant", u.id)
+    assert m is not None and m.role.value == "owner"

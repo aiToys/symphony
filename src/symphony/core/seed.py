@@ -14,10 +14,13 @@ import logging
 
 from symphony.config import settings
 from symphony.core.agent import build_agent, run_agent
+from symphony.core.auth import hash_password
 from symphony.core.orchestration import run_fanout, run_pipeline
 from symphony.models.agent import AgentConfig, MCPServerSpec, Run, RunStatus, WebhookToolSpec
+from symphony.models.membership import Membership, Role
 from symphony.models.skill import SkillConfig, SkillWorkflow
 from symphony.models.tenant import Tenant
+from symphony.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +29,10 @@ REAL_DEMO_TENANT = "real-demo"
 
 # demo 租户标识集合：seed 时 upsert 为正式 Tenant，保证严格准入下演示数据可用
 _DEMO_TENANTS = [DEMO_TENANT, REAL_DEMO_TENANT]
+
+# demo 用户：仅 demo/开发用，登录即可演示；生产请用 env 自行建超管
+DEMO_USER_EMAIL = "demo@symphony.local"
+DEMO_USER_PASSWORD = "demo12345"
 
 
 async def seed_tenants_from_env(store) -> None:
@@ -40,6 +47,29 @@ async def seed_tenants_from_env(store) -> None:
                 await store.save_tenant(Tenant(id=tid, name=name))
     except Exception as exc:  # pragma: no cover - 启动容错
         logger.warning("租户 bootstrap 失败（不影响服务启动）: %s", exc)
+
+
+async def seed_admin_from_env(store) -> None:
+    """启动 bootstrap：ADMIN_EMAIL/ADMIN_PASSWORD 幂等 upsert 首个平台超管。
+
+    已存在该 email 用户则跳过（不改密）；ADMIN_EMAIL/ADMIN_PASSWORD 任一为空则不操作。
+    异常吞掉不阻塞启动（logger.warning）。
+    """
+    try:
+        if not settings.admin_email or not settings.admin_password:
+            return
+        if await store.get_user_by_email(settings.admin_email) is not None:
+            return
+        await store.save_user(
+            User(
+                email=settings.admin_email,
+                password_hash=hash_password(settings.admin_password),
+                is_platform_admin=True,
+            )
+        )
+    except Exception as exc:  # pragma: no cover - 启动容错
+        logger.warning("管理员 bootstrap 失败（不影响服务启动）: %s", exc)
+
 
 # ---------- 演示数据定义（稳定 ID） ----------
 
@@ -173,6 +203,7 @@ async def seed_demo_data(store) -> None:
     """
     try:
         await _seed_tenants(store)
+        await _seed_demo_user(store)
         await _seed_skills(store)
         await _seed_agents(store)
         await _seed_mcp_servers(store)
@@ -261,6 +292,18 @@ async def _seed_tenants(store) -> None:
     for tid in _DEMO_TENANTS:
         if await store.get_tenant(tid) is None:
             await store.save_tenant(Tenant(id=tid, name=tid))
+
+
+async def _seed_demo_user(store) -> None:
+    """为 demo-tenant 预置 demo 用户（owner），登录即可演示。"""
+    u = await store.get_user_by_email(DEMO_USER_EMAIL)
+    if u is None:
+        u = User(email=DEMO_USER_EMAIL, password_hash=hash_password(DEMO_USER_PASSWORD))
+        await store.save_user(u)
+    if await store.get_membership(DEMO_TENANT, u.id) is None:
+        await store.save_membership(
+            Membership(tenant_id=DEMO_TENANT, user_id=u.id, role=Role.OWNER)
+        )
 
 
 async def _seed_skills(store) -> None:

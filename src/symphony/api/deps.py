@@ -10,7 +10,9 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, Request
 
 from symphony.config import settings
+from symphony.core.auth import Principal
 from symphony.core.executor import Executor, InMemoryExecutor
+from symphony.models.membership import Role
 from symphony.models.tenant import TenantStatus
 from symphony.store.base import InMemoryStore, Store
 from symphony.utils import ID_RE
@@ -53,14 +55,27 @@ StoreDep = Annotated[Store, Depends(get_store)]
 ExecutorDep = Annotated[Executor, Depends(get_executor)]
 
 
+def current_principal(request: Request) -> Principal:
+    """取中间件写入的 Principal（默认开发模式超管，防御式）。"""
+    return getattr(request.state, "principal", None) or Principal(
+        kind="anonymous_dev", user=None, is_platform_admin=True
+    )
+
+
+def _auth_enabled() -> bool:
+    """认证是否开启（任一类 key 配置即开启）。"""
+    return bool(settings.api_keys_set or settings.admin_api_keys_set)
+
+
 async def tenant_id(
+    request: Request,
     x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
     store: StoreDep = None,  # type: ignore[assignment]  # StoreDep 含 Depends，运行时由 FastAPI 注入
 ) -> str:
-    """解析租户头并做准入校验：格式合法 + 已注册 + 未禁用。
+    """解析租户头 + 准入校验（格式/存在/未禁用）+ 成员校验。
 
-    严格准入：未注册租户 404（不再隐式创建）；disabled 403（软删除生效）。
-    所有路由经 TenantDep 自动获得准入校验，无需逐个改动。
+    成员校验仅 user_session 模式触发：超管豁免；api_key 沿用 L1 绑定校验
+    （中间件已做绑定一致性）；anonymous_dev 放行。
     """
     if not x_tenant_id:
         raise HTTPException(status_code=400, detail="X-Tenant-ID header required")
@@ -74,21 +89,51 @@ async def tenant_id(
         raise HTTPException(status_code=404, detail="tenant not found")
     if tenant.status == TenantStatus.DISABLED:
         raise HTTPException(status_code=403, detail="tenant disabled")
+
+    principal = current_principal(request)
+    if principal.kind == "user_session" and not principal.is_platform_admin:
+        m = await store.get_membership(x_tenant_id, principal.user.id)  # type: ignore[union-attr]
+        if m is None:
+            raise HTTPException(status_code=403, detail="not a member of this tenant")
     return x_tenant_id
 
 
 TenantDep = Annotated[str, Depends(tenant_id)]
 
 
-async def require_admin(request: Request) -> None:
-    """保护管理面（/tenants）：仅管理 API Key 可访问。
+async def require_platform_admin(request: Request) -> None:
+    """保护跨租户治理（/tenants、/users）：超管用户 token 或 admin key。
 
-    开发模式（两类 key 均未配置）放行，与全局无认证策略一致，便于零配置 demo。
+    开发模式（两类 key 均未配）放行，兼容零配置 demo。
     """
-    if not settings.api_keys_set and not settings.admin_api_keys_set:
+    principal = current_principal(request)
+    if principal.kind == "anonymous_dev" and not _auth_enabled():
         return
-    if not getattr(request.state, "admin", False):
-        raise HTTPException(status_code=403, detail="admin api key required")
+    if principal.is_platform_admin:
+        return
+    raise HTTPException(status_code=403, detail="platform admin required")
 
 
-AdminDep = Annotated[None, Depends(require_admin)]
+PlatformAdminDep = Annotated[None, Depends(require_platform_admin)]
+
+
+async def require_owner(request: Request, store: StoreDep) -> None:  # type: ignore[assignment]
+    """保护本租户成员管理：owner 用户或平台超管。
+
+    api_key / anonymous_dev(认证开启) 拒绝——成员管理只接受人登录。
+    租户 id 经 ``request.path_params["tenant_id"]`` 读取（路由声明该路径参数）。
+    """
+    principal = current_principal(request)
+    if principal.kind == "anonymous_dev" and not _auth_enabled():
+        return
+    if principal.is_platform_admin:
+        return
+    if principal.kind != "user_session" or principal.user is None:
+        raise HTTPException(status_code=403, detail="member management requires user login")
+    tid = request.path_params.get("tenant_id", "")
+    m = await store.get_membership(tid, principal.user.id)
+    if m is None or m.role != Role.OWNER:
+        raise HTTPException(status_code=403, detail="owner role required")
+
+
+OwnerDep = Annotated[None, Depends(require_owner)]

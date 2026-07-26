@@ -4,7 +4,10 @@ import asyncio
 
 from fastapi.testclient import TestClient
 
+from symphony.core.auth import hash_password
+from symphony.models.membership import Membership, Role
 from symphony.models.tenant import Tenant
+from symphony.models.user import User
 
 # 严格准入下，现有测试使用的租户标识集合（conftest fixture 预建，业务测试零改动）。
 TEST_TENANTS = (
@@ -52,3 +55,41 @@ def create_agent(
     resp = client.post("/agents", json=body, headers=headers)
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
+
+
+def create_user(
+    store,
+    email: str = "u@x.com",
+    password: str = "password123",
+    admin: bool = False,
+    tenant: str | None = None,
+    role: Role = Role.MEMBER,
+) -> User:
+    """同步创建用户（可选同时建 membership），返回 User。"""
+    import asyncio
+
+    async def _go():
+        await store.init()
+        u = User(
+            email=email,
+            password_hash=hash_password(password),
+            is_platform_admin=admin,
+        )
+        await store.save_user(u)
+        if tenant:
+            await store.save_membership(Membership(tenant_id=tenant, user_id=u.id, role=role))
+        return u
+
+    return asyncio.run(_go())
+
+
+def login(
+    client: TestClient,
+    email: str = "u@x.com",
+    password: str = "password123",
+) -> dict:
+    """登录并返回 Authorization header dict。"""
+    resp = client.post("/auth/login", json={"email": email, "password": password})
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["token"]
+    return {"Authorization": f"Bearer {token}"}

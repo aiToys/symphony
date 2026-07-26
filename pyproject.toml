@@ -33,6 +33,7 @@ dependencies = [
     "langchain-anthropic>=0.2",
     "asyncpg>=0.29",
     "langchain-mcp-adapters>=0.3.0",
+    "bcrypt>=4.0",
 ]
 
 [project.urls]
@@ -91,6 +92,7 @@ ignore = [
     "S101",  # use of assert（测试必备）
     "S105",  # hardcoded password string（测试 mock 凭证）
     "S106",  # hardcoded password function arg
+    "S107",  # hardcoded password function default（测试 helper mock 凭证）
     "S603",  # subprocess call（显式受控）
     "S607",  # partial path subprocess
     # 代码库统一中文注释/文档串，全角标点是中文排版规范，非误用

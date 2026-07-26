@@ -1,5 +1,7 @@
 """SQLite 持久化测试：验证数据跨实例持久化（模拟重启不丢）。"""
 
+from datetime import UTC, datetime
+
 from symphony.models.agent import AgentConfig, MCPServerSpec, Run, RunStatus, WebhookToolSpec
 from symphony.models.skill import SkillConfig
 from symphony.store.sqlite import SQLiteStore
@@ -157,9 +159,7 @@ async def test_tenant_crud_and_upsert(tmp_path):
     assert await store.get_tenant("nope") is None
 
     # upsert：同名 id 更新字段
-    await store.save_tenant(
-        Tenant(id="acme", name="Acme Inc.", status=TenantStatus.DISABLED)
-    )
+    await store.save_tenant(Tenant(id="acme", name="Acme Inc.", status=TenantStatus.DISABLED))
     got = await store.get_tenant("acme")
     assert got.name == "Acme Inc."
     assert got.status == TenantStatus.DISABLED
@@ -174,3 +174,37 @@ async def test_tenant_crud_and_upsert(tmp_path):
     await store2.init()
     assert (await store2.get_tenant("acme")).status == TenantStatus.DISABLED
     await store2.dispose()
+
+
+async def test_sqlite_user_membership_session(tmp_path):
+    """SQLite 三张表与 InMemory 行为等价。"""
+    from symphony.models.membership import Membership, Role
+    from symphony.models.session import Session
+    from symphony.models.user import User, UserStatus
+    from symphony.store.sqlite import SQLiteStore
+
+    store = SQLiteStore(str(tmp_path / "u.db"))
+    await store.init()
+
+    u = User(email="x@y.com", password_hash="h")
+    await store.save_user(u)
+    assert (await store.get_user(u.id)).email == "x@y.com"
+    assert (await store.get_user_by_email("x@y.com")).id == u.id
+    assert len(await store.list_users()) == 1
+
+    await store.save_membership(Membership(tenant_id="t1", user_id=u.id, role=Role.OWNER))
+    assert (await store.get_membership("t1", u.id)).role == Role.OWNER
+    assert await store.get_membership("t2", u.id) is None
+    assert len(await store.list_memberships("t1")) == 1
+    assert len(await store.list_user_memberships(u.id)) == 1
+
+    sess = Session(user_id=u.id, expires_at=datetime.now(UTC))
+    await store.save_session(sess)
+    assert (await store.get_session(sess.token)).user_id == u.id
+    await store.delete_user_sessions(u.id)
+    assert await store.get_session(sess.token) is None
+
+    # 禁用用户状态持久化
+    await store.save_user(u.model_copy(update={"status": UserStatus.DISABLED}))
+    assert (await store.get_user(u.id)).status == UserStatus.DISABLED
+    await store.dispose()

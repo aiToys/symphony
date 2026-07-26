@@ -4,10 +4,22 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Symphony · Agent 协作平台</title>
-<link rel="stylesheet" href="/static/app.css?v=12">
+<link rel="stylesheet" href="/static/app.css?v=13">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
 </head>
 <body>
+<div id="loginView" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="loginTitle" style="display:none">
+  <div class="modal" style="max-width:380px">
+    <div class="modal-head"><h3 id="loginTitle">登录 Symphony</h3></div>
+    <div class="modal-body">
+      <div class="form-field"><label>邮箱</label><input id="loginEmail" placeholder="demo@symphony.local" autocomplete="username"></div>
+      <div class="form-field"><label>密码</label><input id="loginPassword" type="password" placeholder="demo12345" autocomplete="current-password"></div>
+      <button class="btn btn-primary" id="loginSubmit" style="width:100%;margin-top:8px">登录</button>
+      <p class="muted" style="margin-top:10px;font-size:12px">开发模式（未配置 API Key）下可跳过登录直接使用。</p>
+      <button class="btn btn-ghost" id="loginSkip" style="width:100%;margin-top:6px">跳过（开发模式）</button>
+    </div>
+  </div>
+</div>
 <div id="app" class="app">
   <aside class="sidebar">
     <div class="brand">
@@ -40,13 +52,11 @@
       <div class="topbar-right">
         <label class="field-inline">
           <span>租户</span>
-          <input id="tenantInput" list="tenantHistory" placeholder="demo-tenant" autocomplete="off" title="选择历史租户或输入新租户名">
+          <input id="tenantInput" list="tenantHistory" placeholder="demo-tenant" autocomplete="off" title="选择租户">
           <datalist id="tenantHistory"></datalist>
         </label>
-        <label class="field-inline">
-          <span>API Key</span>
-          <input id="apikeyInput" placeholder="可选" type="password" autocomplete="off">
-        </label>
+        <span id="userBadge" class="muted" style="margin-right:8px"></span>
+        <button class="btn btn-ghost" id="logoutBtn" style="display:none">登出</button>
         <button class="btn btn-ghost" id="saveConfigBtn">切换租户</button>
       </div>
     </header>
@@ -66,6 +76,6 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=12"></script>
+<script src="/static/app.js?v=14"></script>
 </body>
 </html>

@@ -20,8 +20,11 @@ from symphony.models.agent import (
     RunStep,
     WebhookToolSpec,
 )
+from symphony.models.membership import Membership, Role
+from symphony.models.session import Session
 from symphony.models.skill import SkillConfig, SkillWorkflow
 from symphony.models.tenant import Tenant, TenantStatus
+from symphony.models.user import User, UserStatus
 
 
 class Base(DeclarativeBase):
@@ -148,6 +151,41 @@ class TenantRow(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class UserRow(Base):
+    """用户表（顶层实体，单列主键 id，email 唯一）。"""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String, nullable=False)
+    is_platform_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class MembershipRow(Base):
+    """成员关系表（复合主键 tenant_id + user_id）。"""
+
+    __tablename__ = "memberships"
+
+    tenant_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    role: Mapped[str] = mapped_column(String, nullable=False, default="member")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class SessionRow(Base):
+    """登录会话表（顶层，token 主键）。"""
+
+    __tablename__ = "sessions"
+
+    token: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
@@ -467,6 +505,114 @@ class SQLiteStore:
             rows = (await session.scalars(select(TenantRow))).all()
             return [_tenant_from_row(r) for r in rows]
 
+    # ---- User（顶层）----
+    async def save_user(self, user: User) -> None:
+        async with self._sessionmaker() as session:
+            await session.merge(_user_to_row(user))
+            await session.commit()
+
+    async def get_user(self, user_id: str) -> User | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(UserRow, user_id)
+            return _user_from_row(row) if row is not None else None
+
+    async def get_user_by_email(self, email: str) -> User | None:
+        async with self._sessionmaker() as session:
+            row = (
+                await session.execute(select(UserRow).where(UserRow.email == email))
+            ).scalar_one_or_none()
+            return _user_from_row(row) if row is not None else None
+
+    async def list_users(self) -> list[User]:
+        async with self._sessionmaker() as session:
+            rows = (await session.scalars(select(UserRow))).all()
+            return [_user_from_row(r) for r in rows]
+
+    # ---- Membership ----
+    async def save_membership(self, membership: Membership) -> None:
+        async with self._sessionmaker() as session:
+            await session.merge(_membership_to_row(membership))
+            await session.commit()
+
+    async def get_membership(self, tenant_id: str, user_id: str) -> Membership | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(MembershipRow, (tenant_id, user_id))
+            return _membership_from_row(row) if row is not None else None
+
+    async def list_memberships(self, tenant_id: str) -> list[Membership]:
+        async with self._sessionmaker() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(MembershipRow).where(MembershipRow.tenant_id == tenant_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return [_membership_from_row(r) for r in rows]
+
+    async def list_memberships_with_user(
+        self, tenant_id: str
+    ) -> list[tuple[Membership, str | None]]:
+        # 单条 join 查询带出 email，消除路由层逐成员 get_user 的 N+1
+        async with self._sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    select(MembershipRow, UserRow.email)
+                    .join(UserRow, UserRow.id == MembershipRow.user_id)
+                    .where(MembershipRow.tenant_id == tenant_id)
+                )
+            ).all()
+            return [(_membership_from_row(m), email) for m, email in rows]
+
+    async def list_user_memberships(self, user_id: str) -> list[Membership]:
+        async with self._sessionmaker() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(MembershipRow).where(MembershipRow.user_id == user_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return [_membership_from_row(r) for r in rows]
+
+    async def delete_membership(self, tenant_id: str, user_id: str) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(MembershipRow, (tenant_id, user_id))
+            if row is None:
+                return
+            await session.delete(row)
+            await session.commit()
+
+    # ---- Session ----
+    async def save_session(self, session_obj: Session) -> None:
+        async with self._sessionmaker() as session:
+            await session.merge(_session_to_row(session_obj))
+            await session.commit()
+
+    async def get_session(self, token: str) -> Session | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(SessionRow, token)
+            return _session_from_row(row) if row is not None else None
+
+    async def delete_session(self, token: str) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(SessionRow, token)
+            if row is None:
+                return
+            await session.delete(row)
+            await session.commit()
+
+    async def delete_user_sessions(self, user_id: str) -> None:
+        from sqlalchemy import delete as _delete
+
+        async with self._sessionmaker() as session:
+            await session.execute(_delete(SessionRow).where(SessionRow.user_id == user_id))
+            await session.commit()
+
 
 class PostgresStore(SQLiteStore):
     """PostgreSQL 存储（生产级，需 Postgres 服务 + DATABASE_URL）。
@@ -647,5 +793,63 @@ def _tenant_from_row(row: TenantRow) -> Tenant:
         id=row.id,
         name=row.name,
         status=TenantStatus(row.status),
+        created_at=row.created_at,
+    )
+
+
+def _user_to_row(user: User) -> UserRow:
+    return UserRow(
+        id=user.id,
+        email=user.email,
+        password_hash=user.password_hash,
+        is_platform_admin=user.is_platform_admin,
+        status=user.status.value,
+        created_at=user.created_at,
+    )
+
+
+def _user_from_row(row: UserRow) -> User:
+    return User(
+        id=row.id,
+        email=row.email,
+        password_hash=row.password_hash,
+        is_platform_admin=bool(row.is_platform_admin),
+        status=UserStatus(row.status),
+        created_at=row.created_at,
+    )
+
+
+def _membership_to_row(m: Membership) -> MembershipRow:
+    return MembershipRow(
+        tenant_id=m.tenant_id,
+        user_id=m.user_id,
+        role=m.role.value,
+        created_at=m.created_at,
+    )
+
+
+def _membership_from_row(row: MembershipRow) -> Membership:
+    return Membership(
+        tenant_id=row.tenant_id,
+        user_id=row.user_id,
+        role=Role(row.role),
+        created_at=row.created_at,
+    )
+
+
+def _session_to_row(s: Session) -> SessionRow:
+    return SessionRow(
+        token=s.token,
+        user_id=s.user_id,
+        expires_at=s.expires_at,
+        created_at=s.created_at,
+    )
+
+
+def _session_from_row(row: SessionRow) -> Session:
+    return Session(
+        token=row.token,
+        user_id=row.user_id,
+        expires_at=row.expires_at,
         created_at=row.created_at,
     )

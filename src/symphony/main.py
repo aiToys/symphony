@@ -17,7 +17,9 @@ from fastapi.staticfiles import StaticFiles
 from symphony.api.deps import StoreDep, get_executor, get_store
 from symphony.api.routes import (
     agents,
+    auth,
     mcp_servers,
+    memberships,
     orchestration,
     runs,
     skills,
@@ -25,6 +27,7 @@ from symphony.api.routes import (
     tenants,
     tools,
     ui,
+    users,
     webhook_tools,
 )
 from symphony.config import STATIC_DIR, settings
@@ -83,9 +86,11 @@ async def lifespan(app: FastAPI):
     await store.init()
     # 严格准入：先 bootstrap 首批租户（TENANTS env），确保服务就绪前租户已存在；
     # 在 seed_demo_data 之前，保证演示数据播种时 demo 租户已注册。
-    from symphony.core.seed import seed_tenants_from_env
+    from symphony.core.seed import seed_admin_from_env, seed_tenants_from_env
 
     await seed_tenants_from_env(store)
+    # 平台超管 bootstrap：ADMIN_EMAIL/ADMIN_PASSWORD 幂等 upsert 首个 platform_admin
+    await seed_admin_from_env(store)
     if settings.seed_demo_data:
         from symphony.core.seed import seed_demo_data
 
@@ -145,6 +150,11 @@ def _is_public_path(path: str) -> bool:
     norm = path.rstrip("/")
     if norm in ("/health", "/health/ready", "/metrics"):
         return True
+    # /auth/login 必须免认证：登录签发 session 前尚无凭证；
+    # /auth/logout 与 /auth/me 由中间件先解析 Bearer token（有效则 principal=user_session
+    # 放行，无效则 401），无需单独放行。
+    if norm == "/auth/login":
+        return True
     if norm in ("/docs", "/redoc", "/openapi.json"):
         return settings.expose_docs
     if norm == "/ui" or norm.startswith("/ui/"):
@@ -156,44 +166,45 @@ def _is_public_path(path: str) -> bool:
 
 @app.middleware("http")
 async def authenticate(request: Request, call_next):
-    """API Key 认证 + 租户绑定校验。
+    """统一 Principal 解析：API key / admin key / Bearer token / 开发模式。
 
-    未配置 key 时关闭（开发模式）；否则：
-    1. 常量时间比较校验 X-API-Key（防时序攻击）；
-    2. 未绑定租户的裸 key 默认拒绝（防"裸 key 泄露即超级权限"），
-       需显式 ``ALLOW_UNBOUND_KEY=1`` 才放行；
-    3. 绑定租户的 key 用恒定时间比较校验 X-Tenant-ID 一致，
-       不一致返回 403——防止"同一 key 改 header 即跨租户访问"的越权（H4）。
+    由 ``resolve_principal_async`` 把请求来源解析为 Principal 写入
+    ``request.state.principal``，权限依赖（deps）从 principal 派生访问决策。
+    保留 L1 的 X-Tenant-ID 绑定一致性恒定时间校验（防 key 改 header 跨租户越权）。
     """
-    if not settings.api_keys_set:
-        return await call_next(request)
-    if _is_public_path(request.url.path):
-        return await call_next(request)
-    api_key = request.headers.get("X-API-Key", "")
-    # 管理 API Key：不绑定租户，放行并打 admin 标记（/tenants 管理面用）；
-    # 与租户级 key 物理隔离，管理 key 不赋予跨租户数据访问（仅保护 /tenants CRUD）
-    if settings.admin_api_keys_set and api_key in settings.admin_api_keys_set:
-        request.state.admin = True
-        return await call_next(request)
-    request.state.admin = False
-    key_map = settings.parse_api_keys()
-    matched = next((k for k in key_map if hmac.compare_digest(k, api_key)), None)
-    if matched is None:
-        return JSONResponse(status_code=401, content={"detail": "invalid or missing API key"})
-    bound_tenant = key_map[matched]
-    if bound_tenant is None:
-        if not settings.allow_unbound_key:
-            return JSONResponse(
-                status_code=403,
-                content={"detail": "unbound API key not allowed; bind it to a tenant (key:tenant)"},
-            )
-    else:
-        request_tenant = request.headers.get("X-Tenant-ID", "")
-        if request_tenant and not hmac.compare_digest(request_tenant, bound_tenant):
-            return JSONResponse(
-                status_code=403,
-                content={"detail": f"API key not authorized for tenant '{request_tenant}'"},
-            )
+    from symphony.core.auth import resolve_principal_async
+
+    headers = {k.lower(): v for k, v in request.headers.items()}
+    store = _resolve(get_store)
+    principal = await resolve_principal_async(headers, store, settings)
+    request.state.principal = principal
+
+    # 认证开启且未认证（非开发模式 + 无有效凭证）→ 保护非公开路径
+    if (settings.api_keys_set or settings.admin_api_keys_set) and not _is_public_path(
+        request.url.path
+    ):
+        if principal.kind == "anonymous_dev" and principal.user is None:
+            return JSONResponse(status_code=401, content={"detail": "authentication required"})
+
+    # 租户级 key 的 X-Tenant-ID 绑定一致性（沿用 L1 逻辑，恒定时间比较防时序攻击）
+    if principal.kind == "api_key":
+        if principal.tenant_scope is None:
+            # 未绑定租户的裸 key 默认拒绝（防"裸 key 泄露即超级权限"），
+            # 需显式 ``ALLOW_UNBOUND_KEY=1`` 才放行（兼容旧模式）
+            if not settings.allow_unbound_key:
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": "unbound API key not allowed; bind it to a tenant (key:tenant)"
+                    },
+                )
+        else:
+            request_tenant = request.headers.get("X-Tenant-ID", "")
+            if request_tenant and not hmac.compare_digest(request_tenant, principal.tenant_scope):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": f"API key not authorized for tenant '{request_tenant}'"},
+                )
     return await call_next(request)
 
 
@@ -274,4 +285,7 @@ app.include_router(tools.router)
 app.include_router(mcp_servers.router)
 app.include_router(webhook_tools.router)
 app.include_router(tenants.router)
+app.include_router(users.router)
+app.include_router(memberships.router)
+app.include_router(auth.router)
 app.include_router(ui.router)
