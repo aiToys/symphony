@@ -302,14 +302,16 @@ LangGraph ReAct Agent（单 agent / supervisor / pipeline / fan-out）
 docker compose up -d            # Postgres 后端，见 docker-compose.yml
 ```
 
-**在线 Demo**（Fly.io，零凭证 mock LLM）：
+**本地一键 Demo**（零账号、零费用、零配置 mock LLM，体验与在线版完全一致）：
 
 ```bash
-fly launch --no-deploy          # 用仓库自带 fly.toml
-fly volumes create symphony_data --size 1
-fly deploy
-fly secrets set ADMIN_PASSWORD=<改一个 demo 超管密码>
+pip install symphony-platform
+symphony                        # 起 http://localhost:8000
 ```
+
+浏览器开 http://localhost:8000/ui ，用 `demo@symphony.local` / `demo12345` 登录（Tenant 填 `demo-tenant`）即可。
+
+> 仓库另附 `fly.toml`，作为**可选**的公网托管方案（Fly.io 需绑卡，按 auto-stop 计费）。无强制云依赖，本地即可完整演示。
 
 部署要点：
 - 生产置 `EXPOSE_DOCS=false` 收敛攻击面；至少配 `API_KEYS`（租户级）或 `ADMIN_API_KEYS`（管理面）
