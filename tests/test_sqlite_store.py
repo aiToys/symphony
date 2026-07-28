@@ -36,6 +36,31 @@ async def test_sqlite_persistence_across_instances(tmp_path):
     await store2.dispose()
 
 
+async def test_sqlite_timestamps_are_timezone_aware(tmp_path):
+    """DateTime(timezone=True)：tz-aware 写入读回仍 aware，跨 tz 比较不抛 TypeError。"""
+    from symphony.utils import utc_now
+
+    path = str(tmp_path / "tz.db")
+    store = SQLiteStore(path)
+    await store.init()
+    agent = AgentConfig(tenant_id="t1", name="a", system_prompt="p")
+    await store.save_agent(agent)
+    run = Run(tenant_id="t1", agent_id=agent.id, input="hi")
+    await store.save_run(run)
+    await store.update_run(
+        "t1", run.id, status=RunStatus.COMPLETED, output="done", finished_at=utc_now()
+    )
+
+    back = await store.get_run("t1", run.id)
+    assert back is not None
+    assert back.created_at.tzinfo is not None, "created_at 丢失时区信息"
+    assert back.finished_at is not None
+    assert back.finished_at.tzinfo is not None, "finished_at 丢失时区信息"
+    # 与 aware utc_now 比较不抛 TypeError（naive vs aware 比较会抛）
+    assert back.finished_at <= utc_now()
+    await store.dispose()
+
+
 async def test_sqlite_tenant_isolation(tmp_path):
     """SQLite 存储同样遵循租户行级隔离。"""
     path = str(tmp_path / "iso.db")

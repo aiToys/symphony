@@ -25,6 +25,7 @@ from symphony.models.session import Session
 from symphony.models.skill import SkillConfig, SkillWorkflow
 from symphony.models.tenant import Tenant, TenantStatus
 from symphony.models.user import User, UserStatus
+from symphony.utils import aware_utc
 
 
 class Base(DeclarativeBase):
@@ -61,7 +62,7 @@ class AgentRow(Base):
     webhook_tool_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # JSON 序列化
     model: Mapped[str] = mapped_column(String, nullable=False, default="mock")
     model_params: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class RunRow(Base):
@@ -77,9 +78,9 @@ class RunRow(Base):
     status: Mapped[str] = mapped_column(String, nullable=False, default="queued")
     steps: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # JSON 序列化
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     thread_id: Mapped[str] = mapped_column(String, nullable=False, default="")
     token_usage: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON 序列化
     kind: Mapped[str] = mapped_column(String, nullable=False, default="single")
@@ -102,7 +103,7 @@ class SkillRow(Base):
     workflow: Mapped[str | None] = mapped_column(Text, nullable=True)
     builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     source: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class McpServerRow(Base):
@@ -121,7 +122,7 @@ class McpServerRow(Base):
     url: Mapped[str] = mapped_column(Text, nullable=False)
     headers: Mapped[str] = mapped_column(Text, nullable=False, default="{}")  # JSON 序列化
     timeout: Mapped[float | None] = mapped_column(Float, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class WebhookToolRow(Base):
@@ -140,7 +141,7 @@ class WebhookToolRow(Base):
     method: Mapped[str] = mapped_column(String, nullable=False, default="POST")
     params: Mapped[str] = mapped_column(Text, nullable=False, default="{}")  # JSON 序列化
     headers: Mapped[str] = mapped_column(Text, nullable=False, default="{}")  # JSON 序列化
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class TenantRow(Base):
@@ -151,7 +152,7 @@ class TenantRow(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class UserRow(Base):
@@ -164,7 +165,7 @@ class UserRow(Base):
     password_hash: Mapped[str] = mapped_column(String, nullable=False)
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String, nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class MembershipRow(Base):
@@ -175,7 +176,7 @@ class MembershipRow(Base):
     tenant_id: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     role: Mapped[str] = mapped_column(String, nullable=False, default="member")
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class SessionRow(Base):
@@ -185,8 +186,8 @@ class SessionRow(Base):
 
     token: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str] = mapped_column(String, index=True, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class SQLiteStore:
@@ -656,7 +657,7 @@ def _agent_from_row(row: AgentRow) -> AgentConfig:
         webhook_tool_ids=json.loads(row.webhook_tool_ids or "[]"),
         model=row.model,
         model_params=json.loads(row.model_params or "{}"),
-        created_at=row.created_at,
+        created_at=aware_utc(row.created_at),
     )
 
 
@@ -689,9 +690,9 @@ def _run_from_row(row: RunRow) -> Run:
         status=RunStatus(row.status),
         steps=[RunStep(**s) for s in json.loads(row.steps or "[]")],
         error=row.error,
-        created_at=row.created_at,
-        started_at=row.started_at,
-        finished_at=row.finished_at,
+        created_at=aware_utc(row.created_at),
+        started_at=aware_utc(row.started_at),
+        finished_at=aware_utc(row.finished_at),
         thread_id=row.thread_id,
         token_usage=json.loads(row.token_usage) if row.token_usage else None,
         kind=row.kind,
@@ -730,7 +731,7 @@ def _skill_from_row(row: SkillRow) -> SkillConfig:
         workflow=SkillWorkflow(**json.loads(row.workflow)) if row.workflow else None,
         builtin=bool(row.builtin),
         source=row.source,
-        created_at=row.created_at,
+        created_at=aware_utc(row.created_at),
     )
 
 
@@ -756,7 +757,7 @@ def _mcp_server_from_row(row: McpServerRow) -> MCPServerSpec:
         url=row.url,
         headers=json.loads(row.headers or "{}"),
         timeout=row.timeout,
-        created_at=row.created_at,
+        created_at=aware_utc(row.created_at),
     )
 
 
@@ -784,7 +785,7 @@ def _webhook_tool_from_row(row: WebhookToolRow) -> WebhookToolSpec:
         method=cast(Literal["GET", "POST"], row.method),
         params=json.loads(row.params or "{}"),
         headers=json.loads(row.headers or "{}"),
-        created_at=row.created_at,
+        created_at=aware_utc(row.created_at),
     )
 
 
@@ -793,7 +794,7 @@ def _tenant_from_row(row: TenantRow) -> Tenant:
         id=row.id,
         name=row.name,
         status=TenantStatus(row.status),
-        created_at=row.created_at,
+        created_at=aware_utc(row.created_at),
     )
 
 
@@ -815,7 +816,7 @@ def _user_from_row(row: UserRow) -> User:
         password_hash=row.password_hash,
         is_platform_admin=bool(row.is_platform_admin),
         status=UserStatus(row.status),
-        created_at=row.created_at,
+        created_at=aware_utc(row.created_at),
     )
 
 
@@ -833,7 +834,7 @@ def _membership_from_row(row: MembershipRow) -> Membership:
         tenant_id=row.tenant_id,
         user_id=row.user_id,
         role=Role(row.role),
-        created_at=row.created_at,
+        created_at=aware_utc(row.created_at),
     )
 
 
@@ -850,6 +851,6 @@ def _session_from_row(row: SessionRow) -> Session:
     return Session(
         token=row.token,
         user_id=row.user_id,
-        expires_at=row.expires_at,
-        created_at=row.created_at,
+        expires_at=aware_utc(row.expires_at),
+        created_at=aware_utc(row.created_at),
     )

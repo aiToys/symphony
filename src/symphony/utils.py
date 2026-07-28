@@ -8,7 +8,7 @@ import ipaddress
 import re
 import socket
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, overload
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -25,6 +25,23 @@ RunMode = Literal["sync", "async"]
 def utc_now() -> datetime:
     """当前 UTC 时间（带 tzinfo）。"""
     return datetime.now(UTC)
+
+
+@overload
+def aware_utc(dt: None) -> None: ...
+@overload
+def aware_utc(dt: datetime) -> datetime: ...
+def aware_utc(dt: datetime | None) -> datetime | None:
+    """规范化 datetime 为 tz-aware UTC。
+
+    SQLite 不原生支持时区，SQLAlchemy 读回 naive datetime（即便列声明
+    ``timezone=True``）。此 helper 在 store 转换层把关：naive 视作 UTC 并
+    附加 tzinfo，aware 原样返回，None 透传——确保模型层始终拿到 aware UTC，
+    与 ``utc_now()`` 比较时不会 naive/aware 混比抛 TypeError。
+    """
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def uuid_hex() -> str:

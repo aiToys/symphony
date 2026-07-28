@@ -152,7 +152,7 @@ def test_dynamic_skill_change_takes_effect_immediately(client: TestClient, tenan
     agent_id = resp.json()["id"]
 
     # 更新 skill：增加 calculator
-    client.put(
+    client.patch(
         f"/skills/{skill_id}",
         json={
             "name": "Empty Skill",
