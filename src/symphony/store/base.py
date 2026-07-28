@@ -415,4 +415,8 @@ class InMemoryStore:
         self._sessions.pop(token, None)
 
     async def delete_user_sessions(self, user_id: str) -> None:
-        self._sessions = {t: s for t, s in self._sessions.items() if s.user_id != user_id}
+        # 边遍历边删（不重建整个 dict），与 SQLiteStore 的 DELETE WHERE 语义一致，
+        # 避免重建瞬间丢弃并发 save_session 写入的新 session
+        stale = [t for t, s in self._sessions.items() if s.user_id == user_id]
+        for token in stale:
+            self._sessions.pop(token, None)

@@ -225,10 +225,12 @@ class SQLiteStore:
 
         def _agent_columns(sync_conn) -> set[str]:
             from sqlalchemy import inspect
+            from sqlalchemy.exc import NoSuchTableError
 
             try:
                 return {c["name"] for c in inspect(sync_conn).get_columns("agents")}
-            except Exception:
+            except NoSuchTableError:
+                # agents 表尚未创建（init 中 create_all 已先执行，正常不会到这）
                 return set()
 
         existing = await conn.run_sync(_agent_columns)
@@ -508,6 +510,17 @@ class SQLiteStore:
     # ---- User（顶层）----
     async def save_user(self, user: User) -> None:
         async with self._sessionmaker() as session:
+            # email 唯一性预检：与 InMemoryStore.save_user 对称，提供语义化 ValueError
+            # （同 id 再存视为 upsert，不视为冲突）；DB 的 unique=True 约束是并发兜底
+            clash = (
+                await session.execute(
+                    select(UserRow).where(
+                        UserRow.email == user.email, UserRow.id != user.id
+                    )
+                )
+            ).scalars().first()
+            if clash is not None:
+                raise ValueError(f"duplicate email: {user.email}")
             await session.merge(_user_to_row(user))
             await session.commit()
 

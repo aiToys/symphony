@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+import pytest
+
 from symphony.models.agent import AgentConfig, MCPServerSpec, Run, RunStatus, WebhookToolSpec
 from symphony.models.skill import SkillConfig
 from symphony.store.sqlite import SQLiteStore
@@ -199,6 +201,23 @@ async def test_tenant_crud_and_upsert(tmp_path):
     await store2.init()
     assert (await store2.get_tenant("acme")).status == TenantStatus.DISABLED
     await store2.dispose()
+
+
+async def test_sqlite_save_user_rejects_duplicate_email(tmp_path):
+    """SQLiteStore.save_user 与 InMemoryStore 对称：同 email 不同 id 抛 ValueError。"""
+    from symphony.models.user import User
+
+    store = SQLiteStore(str(tmp_path / "dup.db"))
+    await store.init()
+    u1 = User(email="dup@x.com", password_hash="h")
+    await store.save_user(u1)
+    # 同 email 不同 id → 冲突
+    with pytest.raises(ValueError, match="duplicate email"):
+        await store.save_user(User(email="dup@x.com", password_hash="h"))
+    # 同 id 再存（upsert，email 变更）不视为冲突
+    u1.email = "changed@x.com"
+    await store.save_user(u1)  # 不抛
+    await store.dispose()
 
 
 async def test_sqlite_user_membership_session(tmp_path):
