@@ -114,3 +114,13 @@ async def test_require_owner_allows_platform_admin(monkeypatch):
     store, _ = await _store_with_member()
     p = Principal(kind="user_session", user=None, is_platform_admin=True)
     await require_owner(_req(p), store)  # 不抛
+
+
+def test_current_principal_fallback_is_least_privilege():
+    """未走中间件的请求（异常/测试路径）fallback 必须是最小权限非超管。"""
+    from symphony.api.deps import current_principal
+
+    req = Request({"type": "http", "path_params": {}})  # 不写 state.principal
+    p = current_principal(req)
+    assert p.kind == "anonymous_dev"
+    assert p.is_platform_admin is False

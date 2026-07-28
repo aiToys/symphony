@@ -56,9 +56,16 @@ ExecutorDep = Annotated[Executor, Depends(get_executor)]
 
 
 def current_principal(request: Request) -> Principal:
-    """取中间件写入的 Principal（默认开发模式超管，防御式）。"""
+    """取中间件写入的 Principal（fallback 为最小权限 anonymous_dev）。
+
+    中间件总会写入 ``request.state.principal``；此 fallback 仅在异常/测试
+    路径触发，按最小权限原则默认**非超管**。开发模式（无 key）放行由各
+    ``require_*`` 依赖的 ``kind == "anonymous_dev" and not _auth_enabled()``
+    分支处理，不依赖此处的 ``is_platform_admin``——避免任何未走中间件的
+    路径意外获得超管权限（防御式默认）。
+    """
     return getattr(request.state, "principal", None) or Principal(
-        kind="anonymous_dev", user=None, is_platform_admin=True
+        kind="anonymous_dev", user=None, is_platform_admin=False
     )
 
 

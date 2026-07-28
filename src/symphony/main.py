@@ -164,6 +164,30 @@ def _is_public_path(path: str) -> bool:
     return False
 
 
+def _is_docs_path(path: str) -> bool:
+    """Swagger UI / ReDoc / OpenAPI 文档路径（CSP 豁免判断用）。"""
+    norm = path.rstrip("/")
+    return norm in ("/docs", "/redoc", "/openapi.json")
+
+
+# 内容安全策略：控制台无 inline script（app.js 为外部资源），仅内联 style
+# 属性需要 'unsafe-inline'（style-src）。frame-ancestors 'none' 与 X-Frame-Options
+# 双保险防点击劫持。connect-src 'self' 锁死 fetch 目标，杜绝外发数据。
+_CSP = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self'",
+    ]
+)
+
+
 @app.middleware("http")
 async def authenticate(request: Request, call_next):
     """统一 Principal 解析：API key / admin key / Bearer token / 开发模式。
@@ -220,6 +244,15 @@ async def observability(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    # HSTS：浏览器仅在 https 响应上采纳，本地 http 开发不受影响；
+    # 生产（反代终结 TLS）强制 https 续期 1 年。
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # 控制台无需摄像头/麦克风/定位等浏览器能力，一律禁用。
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    # CSP 仅保护 HTML 控制台（无 inline script）；Swagger UI 依赖 CDN + inline
+    # script，故 /docs /redoc /openapi.json 豁免——生产建议 EXPOSE_DOCS=false。
+    if not _is_docs_path(request.url.path):
+        response.headers["Content-Security-Policy"] = _CSP
     return response
 
 

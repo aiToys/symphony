@@ -93,6 +93,37 @@ async def test_webhook_get_sends_query_params(monkeypatch):
     assert params == {"q": "hello"}
 
 
+async def test_webhook_strips_sensitive_headers(monkeypatch):
+    """敏感 header（Authorization/Cookie/Host/X-Forwarded-*）不得透传给目标，
+    防止租户 webhook 配置转发凭据或伪造来源链路；自定义 header 保留。"""
+    fake = _FakeClient(_FakeResponse(text="ok"))
+    _patch_httpx(monkeypatch, fake)
+
+    spec = WebhookToolSpec(
+        tenant_id="t",
+        name="risky",
+        url="http://example.com/api",
+        params={"q": {"type": "string"}},
+        headers={
+            "Authorization": "Bearer secret",
+            "Cookie": "session=abc",
+            "Host": "internal.svc",
+            "X-Forwarded-For": "1.2.3.4",
+            "X-Custom": "keep-me",
+        },
+    )
+    tool = build_webhook_tool(spec)
+    await tool.ainvoke({"q": "x"})
+
+    _m, _u, _b, sent_headers = fake.calls[0]
+    sent_lower = {k.lower() for k in (sent_headers or {})}
+    assert "authorization" not in sent_lower
+    assert "cookie" not in sent_lower
+    assert "host" not in sent_lower
+    assert "x-forwarded-for" not in sent_lower
+    assert "x-custom" in sent_lower  # 非敏感 header 正常保留
+
+
 async def test_webhook_failure_returns_error_string(monkeypatch):
     """网络异常不抛出，返回 error 字符串供 agent 自决（不中断 run）。"""
     fake = _FakeClient(exc=httpx.ConnectError("conn refused"))

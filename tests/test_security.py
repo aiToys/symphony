@@ -102,6 +102,32 @@ def test_public_path_exact_match_no_trailing_chars():
     assert _is_public_path("/agents") is False
 
 
+def test_security_response_headers_present(client: TestClient):
+    """API 响应应携带基础安全头 + CSP/HSTS/Permissions-Policy。"""
+    resp = client.get("/health")
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert resp.headers["X-Frame-Options"] == "DENY"
+    assert resp.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert "Strict-Transport-Security" in resp.headers
+    assert "Permissions-Policy" in resp.headers
+    assert "Content-Security-Policy" in resp.headers
+    # CSP 不允许任意源加载脚本/连接外发
+    csp = resp.headers["Content-Security-Policy"]
+    assert "script-src 'self'" in csp
+    assert "connect-src 'self'" in csp
+
+
+def test_csp_excluded_for_docs_paths():
+    """Swagger UI 依赖 CDN + inline script，docs 路径豁免 CSP（单元验证）。"""
+    from symphony.main import _is_docs_path
+
+    assert _is_docs_path("/docs") is True
+    assert _is_docs_path("/openapi.json") is True
+    assert _is_docs_path("/redoc/") is True
+    assert _is_docs_path("/health") is False
+    assert _is_docs_path("/ui") is False
+
+
 @pytest.mark.parametrize(
     "bad_url",
     [

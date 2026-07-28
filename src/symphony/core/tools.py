@@ -20,6 +20,38 @@ logger = logging.getLogger(__name__)
 _WEBHOOK_TIMEOUT = 30.0
 _WEBHOOK_MAX_CHARS = 2000
 
+# 禁止租户配置注入的 header：Host/Cookie 等可绕过路由或转发凭据，
+# X-Forwarded-* 可伪造来源链路，Authorization 会被目标服务当作合法凭据。
+# 这些 header 应由出口网关而非租户 webhook 配置控制。
+_SENSITIVE_HEADERS = frozenset(
+    {
+        "host",
+        "cookie",
+        "authorization",
+        "proxy-authorization",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-real-ip",
+    }
+)
+
+
+def _sanitize_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    """剔除敏感 header（小写比较，保留原大小写返回）。
+
+    命中即记 warning，让配置错误可被发现，而非静默丢弃。
+    """
+    if not headers:
+        return {}
+    safe: dict[str, str] = {}
+    for k, v in headers.items():
+        if k.lower() in _SENSITIVE_HEADERS:
+            logger.warning("webhook 配置的敏感 header '%s' 已拒绝", k)
+            continue
+        safe[k] = v
+    return safe
+
 
 @tool
 def calculator(a: float, b: float, op: str = "add") -> str:
@@ -107,14 +139,15 @@ def build_webhook_tool(spec: WebhookToolSpec) -> BaseTool:
     DNS rebinding（域名解析后指向内网）仍需生产出口网关兜底。
     """
     args_schema = _json_schema_to_model(spec.name, spec.params)
+    safe_headers = _sanitize_headers(spec.headers)
 
     async def _arun(**kwargs: Any) -> str:
         try:
             async with httpx.AsyncClient(timeout=_WEBHOOK_TIMEOUT) as client:
                 if spec.method.upper() == "GET":
-                    resp = await client.get(spec.url, params=kwargs, headers=spec.headers)
+                    resp = await client.get(spec.url, params=kwargs, headers=safe_headers)
                 else:
-                    resp = await client.post(spec.url, json=kwargs, headers=spec.headers)
+                    resp = await client.post(spec.url, json=kwargs, headers=safe_headers)
                 resp.raise_for_status()
                 return resp.text[:_WEBHOOK_MAX_CHARS]
         except Exception as exc:
