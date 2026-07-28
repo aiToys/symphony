@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     seed_demo_data: bool = True
     # checkpointer thread 数上限（防内存无限增长 OOM；超出按 LRU 淘汰最旧会话）
     max_checkpoint_threads: int = 1000
+    # agent ReAct 递归上限：LangGraph 默认 25 偏低，真实 LLM 多步工具调用/幻觉循环易触顶。
+    # 触顶时 run_agent 捕获 GraphRecursionError 优雅降级（返回错误信息，不让 run 抛 500）。
+    agent_recursion_limit: int = 50
     # Run 保留天数：终态 run 超过此天数自动清理（防表膨胀；0=禁用自动清理）
     run_ttl_days: int = 30
 

@@ -9,6 +9,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.errors import GraphRecursionError
 
 # LangGraph V1.0 将 create_react_agent 标记为 deprecated，推荐迁移到
 # `from langchain.agents import create_agent`（需额外安装 langchain 全包）。
@@ -166,6 +167,14 @@ async def _resolve_webhook_tools(config: AgentConfig, store: Store | None) -> li
     return tools
 
 
+def _empty_usage() -> dict[str, int]:
+    return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+
+
+# 递归触顶时的兜底输出（agent 卡在工具循环，无法收敛到最终答案）
+_RECURSION_ERROR_OUTPUT = "[error] agent 超出递归上限（可能工具调用循环未收敛，请检查工具/prompt）"
+
+
 async def run_agent(
     agent, user_input: str, thread_id: str
 ) -> tuple[str, list[RunStep], dict[str, int]]:
@@ -173,11 +182,23 @@ async def run_agent(
 
     thread_id 用于 LangGraph checkpointer 隔离不同 run 的状态。
     token_usage 累加自消息的 usage_metadata（langchain 标准字段；mock 无则全 0）。
+    递归触顶（工具循环）时捕获 GraphRecursionError 优雅降级，返回错误信息而非抛 500。
     """
-    result = await agent.ainvoke(
-        {"messages": [{"role": "user", "content": user_input}]},
-        config={"configurable": {"thread_id": thread_id}},
-    )
+    try:
+        result = await agent.ainvoke(
+            {"messages": [{"role": "user", "content": user_input}]},
+            config={
+                "configurable": {"thread_id": thread_id},
+                "recursion_limit": settings.agent_recursion_limit,
+            },
+        )
+    except GraphRecursionError:
+        logger.warning(
+            "agent 达到递归上限 %d（疑似工具循环），thread=%s",
+            settings.agent_recursion_limit,
+            thread_id,
+        )
+        return _RECURSION_ERROR_OUTPUT, [], _empty_usage()
     messages = result.get("messages", [])
     steps = extract_steps(messages)
     output = final_output(messages)
@@ -211,20 +232,33 @@ async def stream_agent(agent, user_input: str, thread_id: str):
     基于 LangGraph ``astream(stream_mode="messages")``：真实 LLM 逐 token 流出；
     mock 模型可能一次 yield（非真流，但接口一致）。产出 AI 文本消息
     （AIMessageChunk 或非 streaming 模型的完整 AIMessage），过滤工具调用中间态。
+    递归触顶时优雅降级，yield 错误信息后结束（与 run_agent 一致）。
     """
-    async for chunk, _meta in agent.astream(
-        {"messages": [{"role": "user", "content": user_input}]},
-        config={"configurable": {"thread_id": thread_id}},
-        stream_mode="messages",
-    ):
-        # 兼容非 streaming 模型（如 MockChatModel 未实现 _stream）：astream 会把
-        # _generate 的完整 AIMessage 作为单 chunk 产出（非 AIMessageChunk）；
-        # 真实 LLM 实现 _stream 产出 AIMessageChunk。两者均放行，按 content 过滤。
-        if not isinstance(chunk, (AIMessageChunk, AIMessage)):
-            continue
-        content = _as_str(getattr(chunk, "content", ""))
-        if content:
-            yield content
+    try:
+        astream = agent.astream(
+            {"messages": [{"role": "user", "content": user_input}]},
+            config={
+                "configurable": {"thread_id": thread_id},
+                "recursion_limit": settings.agent_recursion_limit,
+            },
+            stream_mode="messages",
+        )
+        async for chunk, _meta in astream:
+            # 兼容非 streaming 模型（如 MockChatModel 未实现 _stream）：astream 会把
+            # _generate 的完整 AIMessage 作为单 chunk 产出（非 AIMessageChunk）；
+            # 真实 LLM 实现 _stream 产出 AIMessageChunk。两者均放行，按 content 过滤。
+            if not isinstance(chunk, (AIMessageChunk, AIMessage)):
+                continue
+            content = _as_str(getattr(chunk, "content", ""))
+            if content:
+                yield content
+    except GraphRecursionError:
+        logger.warning(
+            "stream agent 达到递归上限 %d（疑似工具循环），thread=%s",
+            settings.agent_recursion_limit,
+            thread_id,
+        )
+        yield _RECURSION_ERROR_OUTPUT
 
 
 def _tool_call_to_dict(tc: Any) -> dict[str, Any]:

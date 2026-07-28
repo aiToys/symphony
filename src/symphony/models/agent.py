@@ -22,6 +22,17 @@ class RunStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+def _bound_headers(v: dict[str, str]) -> dict[str, str]:
+    """限制 header key/value 长度，防巨型 header 内存驻留。
+
+    WebhookToolSpec 与 MCPServerSpec 的 headers 校验共用（DRY）。
+    """
+    for k, val in v.items():
+        if len(k) > 100 or len(val) > 2000:
+            raise ValueError("header key/value 过长（key<=100, value<=2000）")
+    return v
+
+
 class WebhookToolSpec(BaseModel):
     """自定义 HTTP webhook 工具：把任意 HTTP 接口包装成 agent 可调用工具。
 
@@ -48,11 +59,7 @@ class WebhookToolSpec(BaseModel):
     @field_validator("headers")
     @classmethod
     def _validate_headers(cls, v: dict[str, str]) -> dict[str, str]:
-        """限制 header key/value 长度，防巨型 header 内存驻留。"""
-        for k, val in v.items():
-            if len(k) > 100 or len(val) > 2000:
-                raise ValueError("header key/value 过长（key<=100, value<=2000）")
-        return v
+        return _bound_headers(v)
 
 
 class MCPServerSpec(BaseModel):
@@ -81,11 +88,7 @@ class MCPServerSpec(BaseModel):
     @field_validator("headers")
     @classmethod
     def _validate_headers(cls, v: dict[str, str]) -> dict[str, str]:
-        """限制 header key/value 长度，防巨型 header 内存驻留。"""
-        for k, val in v.items():
-            if len(k) > 100 or len(val) > 2000:
-                raise ValueError("header key/value 过长（key<=100, value<=2000）")
-        return v
+        return _bound_headers(v)
 
 
 class AgentConfig(BaseModel):
