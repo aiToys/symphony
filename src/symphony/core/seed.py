@@ -58,11 +58,12 @@ async def seed_admin_from_env(store) -> None:
     try:
         if not settings.admin_email or not settings.admin_password:
             return
-        if await store.get_user_by_email(settings.admin_email) is not None:
+        email = settings.admin_email.strip().lower()  # 与 EmailField 规范化对齐
+        if await store.get_user_by_email(email) is not None:
             return
         await store.save_user(
             User(
-                email=settings.admin_email,
+                email=email,
                 password_hash=hash_password(settings.admin_password),
                 is_platform_admin=True,
             )

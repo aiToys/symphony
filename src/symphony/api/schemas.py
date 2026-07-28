@@ -38,7 +38,9 @@ def _validate_email(v: str) -> str:
     local, _, domain = s.partition("@")
     if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
         raise ValueError("email domain must contain a dot and non-empty local part")
-    return s
+    # 大小写归一化：``Demo@x.com`` 与 ``demo@x.com`` 视为同一用户，保证唯一性约束
+    # 与登录查询一致（存储与 get_user_by_email 均拿到小写形式，杜绝大小写绕过）
+    return s.lower()
 
 
 # 复用类型：所有「人」邮箱入口都用它（与 User.email 的 str 语义对齐，但加形状守门）
@@ -290,7 +292,7 @@ class CreateTenantRequest(BaseModel):
 
     id: str | None = None
     name: str = Field(max_length=NAME_MAX)
-    owner_email: str | None = Field(default=None, max_length=NAME_MAX)
+    owner_email: EmailField | None = Field(default=None, max_length=NAME_MAX)
 
 
 class UpdateTenantRequest(BaseModel):

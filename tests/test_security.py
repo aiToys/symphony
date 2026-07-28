@@ -128,6 +128,16 @@ def test_csp_excluded_for_docs_paths():
     assert _is_docs_path("/ui") is False
 
 
+def test_email_validation_normalizes_case():
+    """email 大小写归一化：Demo@x.com 与 demo@x.com 视为同一，防绕过唯一性/登录。"""
+    from symphony.api.schemas import _validate_email
+
+    assert _validate_email("Demo@x.com") == "demo@x.com"
+    assert _validate_email("USER@Example.COM") == "user@example.com"
+    # 保留 TLD 仍通过（demo 用 .local），且归一化为小写
+    assert _validate_email("Demo@Symphony.Local") == "demo@symphony.local"
+
+
 @pytest.mark.parametrize(
     "bad_url",
     [
