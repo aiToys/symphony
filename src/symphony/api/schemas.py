@@ -208,6 +208,7 @@ def build_resource(req: Any, spec_cls: type, tenant: str, existing: Any) -> Any:
 
 
 class CreateSkillRequest(BaseModel):
+    id: str | None = Field(default=None, pattern=ID_RE)
     name: str = Field(min_length=1, max_length=NAME_MAX)
     description: str = Field(default="", max_length=TEXT_MAX)
     namespace: str = Field(default="", max_length=NAME_MAX)

@@ -440,7 +440,7 @@ async function createSkill() {
 async function updateSkill(id) {
   if (!$("#skName").value.trim()) { toast("请填写 Skill 名称", "error"); return; }
   try {
-    await api("PUT", `/skills/${id}`, _skillFormBody());
+    await api("PATCH", `/skills/${id}`, _skillFormBody());
     closeModal(); toast("Skill 已更新", "success"); renderSkills();
   } catch {}
 }

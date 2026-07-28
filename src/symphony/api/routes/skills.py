@@ -22,7 +22,9 @@ async def list_skills(tenant: TenantDep, store: StoreDep) -> list[SkillResponse]
 async def create_skill(
     req: CreateSkillRequest, tenant: TenantDep, store: StoreDep
 ) -> SkillResponse:
-    skill = SkillConfig(tenant_id=tenant, **req.model_dump())
+    # exclude_none：id 未提供时不传，由 SkillConfig 用 uuid_hex 自动生成；
+    # 提供稳定 id 则支持幂等创建（seed/导入复用同一 id）。
+    skill = SkillConfig(tenant_id=tenant, **req.model_dump(exclude_none=True))
     await store.save_skill(skill)
     return SkillResponse.from_skill(skill)
 
@@ -37,7 +39,7 @@ async def get_skill(skill_id: str, tenant: TenantDep, store: StoreDep) -> SkillR
     return SkillResponse.from_skill(skill)
 
 
-@router.put("/{skill_id}", response_model=SkillResponse)
+@router.patch("/{skill_id}", response_model=SkillResponse)
 async def update_skill(
     skill_id: str, req: CreateSkillRequest, tenant: TenantDep, store: StoreDep
 ) -> SkillResponse:
@@ -50,6 +52,7 @@ async def update_skill(
     # PATCH 语义：仅更新显式提供的字段，未指定字段（workflow/tools/prompt_fragment 等）保留原值，
     # 避免用 model_dump() 含全部默认值覆写导致静默数据丢失
     update_data = req.model_dump(exclude_unset=True)
+    update_data.pop("id", None)  # id 不可改（路径参数已固定）
     # namespace 显式留空时保留原值
     if "namespace" in update_data and not update_data["namespace"]:
         update_data["namespace"] = existing.namespace

@@ -76,7 +76,7 @@ def test_update_skill_preserves_namespace_when_blank(client: TestClient, tenant_
         headers=tenant_headers,
     ).json()["id"]
 
-    resp = client.put(
+    resp = client.patch(
         f"/skills/{sid}",
         json={"name": "Renamed", "namespace": "", "tools": ["echo"]},
         headers=tenant_headers,
@@ -102,8 +102,8 @@ def test_update_skill_preserves_unset_fields(client: TestClient, tenant_headers)
         },
         headers=tenant_headers,
     ).json()["id"]
-    # PUT 只改 name，其余字段应保留
-    resp = client.put(f"/skills/{sid}", json={"name": "Renamed"}, headers=tenant_headers)
+    # PATCH 只改 name，其余字段应保留
+    resp = client.patch(f"/skills/{sid}", json={"name": "Renamed"}, headers=tenant_headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["name"] == "Renamed"
@@ -115,7 +115,7 @@ def test_update_skill_preserves_unset_fields(client: TestClient, tenant_headers)
 
 def test_update_builtin_skill_rejected(client: TestClient, tenant_headers):
     """更新内置 skill 应返回 403（明示禁止修改，内置 skill 由代码注册不落库）。"""
-    resp = client.put(
+    resp = client.patch(
         "/skills/data_analysis",
         json={"name": "Hijack"},
         headers=tenant_headers,

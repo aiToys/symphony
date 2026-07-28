@@ -88,8 +88,8 @@ def test_owner_can_add_and_update_member(client, store):
     resp = client.put(f"/tenants/t1/memberships/{mem.id}", json={"role": "owner"}, headers=h)
     assert resp.status_code == 200
     assert asyncio.run(store.get_membership("t1", mem.id)).role.value == "owner"
-    # 移除
-    assert client.delete(f"/tenants/t1/memberships/{mem.id}", headers=h).status_code == 200
+    # 移除（204，与其他资源 DELETE 一致）
+    assert client.delete(f"/tenants/t1/memberships/{mem.id}", headers=h).status_code == 204
     assert asyncio.run(store.get_membership("t1", mem.id)) is None
 
 

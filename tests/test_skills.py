@@ -33,6 +33,44 @@ def test_create_and_list_skill(client: TestClient, tenant_headers):
     assert resp.json()["name"] == "My Skill"
 
 
+def test_create_skill_with_explicit_id_is_idempotent(client: TestClient, tenant_headers):
+    """显式 id 支持幂等创建（seed/导入复用同一 id），与 Agent/McpServer 一致。"""
+    resp = client.post(
+        "/skills",
+        json={"id": "stable-id", "name": "Named", "tools": ["echo"]},
+        headers=tenant_headers,
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["id"] == "stable-id"
+
+    # 同 id 再建为覆盖（save 语义 upsert），不产生新 id
+    resp2 = client.post(
+        "/skills",
+        json={"id": "stable-id", "name": "Renamed"},
+        headers=tenant_headers,
+    )
+    assert resp2.status_code == 201
+    assert resp2.json()["name"] == "Renamed"
+
+
+def test_patch_skill_preserves_unspecified_fields(client: TestClient, tenant_headers):
+    """PATCH 仅更新显式字段，未指定字段（tools/prompt_fragment）保留原值。"""
+    sid = client.post(
+        "/skills",
+        json={"name": "Orig", "tools": ["echo"], "prompt_fragment": "keep"},
+        headers=tenant_headers,
+    ).json()["id"]
+
+    resp = client.patch(f"/skills/{sid}", json={"name": "New"}, headers=tenant_headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["name"] == "New"
+    assert body["tools"] == ["echo"]
+    assert body["prompt_fragment"] == "keep"
+    # id 不可被改
+    assert body["id"] == sid
+
+
 def test_skill_tenant_isolation(client: TestClient, tenant_headers, other_tenant_headers):
     resp = client.post("/skills", json={"name": "Private"}, headers=tenant_headers)
     skill_id = resp.json()["id"]

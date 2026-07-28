@@ -59,9 +59,10 @@ async def update_membership(
     return MembershipResponse.from_membership(updated, u.email if u else None)
 
 
-@router.delete("/{tenant_id}/memberships/{user_id}", status_code=status.HTTP_200_OK)
-async def remove_membership(_: OwnerDep, tenant_id: str, user_id: str, store: StoreDep) -> dict:
+@router.delete(
+    "/{tenant_id}/memberships/{user_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def remove_membership(_: OwnerDep, tenant_id: str, user_id: str, store: StoreDep) -> None:
     if await store.get_membership(tenant_id, user_id) is None:
         raise HTTPException(status_code=404, detail="membership not found")
     await store.delete_membership(tenant_id, user_id)
-    return {"ok": True}

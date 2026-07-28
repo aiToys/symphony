@@ -237,7 +237,7 @@ ADMIN_PASSWORD=change-me-on-first-login
 | GET | `/skills` | 列出当前租户 skills（含代码内置） |
 | POST | `/skills` | 创建动态 skill |
 | GET | `/skills/{id}` | 查询 skill |
-| PUT | `/skills/{id}` | 更新动态 skill（内置不可改） |
+| PATCH | `/skills/{id}` | 更新动态 skill（内置不可改） |
 | DELETE | `/skills/{id}` | 删除动态 skill（内置不可删） |
 | GET | `/runs` | 列出当前租户的 runs |
 | GET | `/runs/{run_id}` | 查询运行状态与步骤 |
