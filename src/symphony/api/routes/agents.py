@@ -1,6 +1,6 @@
 """Agent CRUD 路由。"""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from symphony.api.deps import StoreDep, TenantDep
 from symphony.api.schemas import AgentResponse, CreateAgentRequest, build_resource
@@ -19,8 +19,13 @@ async def create_agent(
 
 
 @router.get("", response_model=list[AgentResponse])
-async def list_agents(tenant: TenantDep, store: StoreDep) -> list[AgentResponse]:
-    agents = await store.list_agents(tenant)
+async def list_agents(
+    tenant: TenantDep,
+    store: StoreDep,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[AgentResponse]:
+    agents = await store.list_agents(tenant, limit=limit, offset=offset)
     return [AgentResponse.from_agent(a) for a in agents]
 
 

@@ -1,6 +1,6 @@
 """Skill CRUD 路由。"""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from symphony.api.deps import StoreDep, TenantDep
 from symphony.api.schemas import CreateSkillRequest, SkillResponse
@@ -11,9 +11,15 @@ router = APIRouter(prefix="/skills", tags=["skills"])
 
 
 @router.get("", response_model=list[SkillResponse])
-async def list_skills(tenant: TenantDep, store: StoreDep) -> list[SkillResponse]:
+async def list_skills(
+    tenant: TenantDep,
+    store: StoreDep,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[SkillResponse]:
     # 动态 skill（同租户）+ 代码内置 skill（全局可见）
-    skills = await store.list_skills(tenant)
+    # 注意：内置 skill 不参与分页，永远追加在尾部（数量固定，不破坏分页语义）
+    skills = await store.list_skills(tenant, limit=limit, offset=offset)
     skills.extend(BUILTIN_SKILLS.values())
     return [SkillResponse.from_skill(s) for s in skills]
 

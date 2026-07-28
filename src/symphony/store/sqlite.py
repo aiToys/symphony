@@ -257,13 +257,14 @@ class SQLiteStore:
             row = await session.get(AgentRow, (tenant_id, agent_id))
             return _agent_from_row(row) if row is not None else None
 
-    async def list_agents(self, tenant_id: str) -> list[AgentConfig]:
+    async def list_agents(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[AgentConfig]:
         async with self._sessionmaker() as session:
-            rows = (
-                (await session.execute(select(AgentRow).where(AgentRow.tenant_id == tenant_id)))
-                .scalars()
-                .all()
-            )
+            stmt = select(AgentRow).where(AgentRow.tenant_id == tenant_id)
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.execute(stmt)).scalars().all()
             return [_agent_from_row(r) for r in rows]
 
     async def delete_agent(self, tenant_id: str, agent_id: str) -> None:
@@ -402,13 +403,14 @@ class SQLiteStore:
             row = await session.get(SkillRow, (tenant_id, skill_id))
             return _skill_from_row(row) if row is not None else None
 
-    async def list_skills(self, tenant_id: str) -> list[SkillConfig]:
+    async def list_skills(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[SkillConfig]:
         async with self._sessionmaker() as session:
-            rows = (
-                (await session.execute(select(SkillRow).where(SkillRow.tenant_id == tenant_id)))
-                .scalars()
-                .all()
-            )
+            stmt = select(SkillRow).where(SkillRow.tenant_id == tenant_id)
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.execute(stmt)).scalars().all()
             return [_skill_from_row(r) for r in rows]
 
     async def delete_skill(self, tenant_id: str, skill_id: str) -> None:
@@ -430,17 +432,14 @@ class SQLiteStore:
             row = await session.get(McpServerRow, (tenant_id, server_id))
             return _mcp_server_from_row(row) if row is not None else None
 
-    async def list_mcp_servers(self, tenant_id: str) -> list[MCPServerSpec]:
+    async def list_mcp_servers(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[MCPServerSpec]:
         async with self._sessionmaker() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(McpServerRow).where(McpServerRow.tenant_id == tenant_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            stmt = select(McpServerRow).where(McpServerRow.tenant_id == tenant_id)
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.execute(stmt)).scalars().all()
             return [_mcp_server_from_row(r) for r in rows]
 
     async def delete_mcp_server(self, tenant_id: str, server_id: str) -> None:
@@ -462,17 +461,14 @@ class SQLiteStore:
             row = await session.get(WebhookToolRow, (tenant_id, tool_id))
             return _webhook_tool_from_row(row) if row is not None else None
 
-    async def list_webhook_tools(self, tenant_id: str) -> list[WebhookToolSpec]:
+    async def list_webhook_tools(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[WebhookToolSpec]:
         async with self._sessionmaker() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(WebhookToolRow).where(WebhookToolRow.tenant_id == tenant_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            stmt = select(WebhookToolRow).where(WebhookToolRow.tenant_id == tenant_id)
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.execute(stmt)).scalars().all()
             return [_webhook_tool_from_row(r) for r in rows]
 
     async def delete_webhook_tool(self, tenant_id: str, tool_id: str) -> None:
@@ -501,9 +497,12 @@ class SQLiteStore:
             row = await session.get(TenantRow, tenant_id)
             return _tenant_from_row(row) if row is not None else None
 
-    async def list_tenants(self) -> list[Tenant]:
+    async def list_tenants(self, *, limit: int | None = None, offset: int = 0) -> list[Tenant]:
         async with self._sessionmaker() as session:
-            rows = (await session.scalars(select(TenantRow))).all()
+            stmt = select(TenantRow)
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.scalars(stmt)).all()
             return [_tenant_from_row(r) for r in rows]
 
     # ---- User（顶层）----
@@ -524,9 +523,12 @@ class SQLiteStore:
             ).scalar_one_or_none()
             return _user_from_row(row) if row is not None else None
 
-    async def list_users(self) -> list[User]:
+    async def list_users(self, *, limit: int | None = None, offset: int = 0) -> list[User]:
         async with self._sessionmaker() as session:
-            rows = (await session.scalars(select(UserRow))).all()
+            stmt = select(UserRow)
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.scalars(stmt)).all()
             return [_user_from_row(r) for r in rows]
 
     # ---- Membership ----
@@ -540,44 +542,39 @@ class SQLiteStore:
             row = await session.get(MembershipRow, (tenant_id, user_id))
             return _membership_from_row(row) if row is not None else None
 
-    async def list_memberships(self, tenant_id: str) -> list[Membership]:
+    async def list_memberships(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[Membership]:
         async with self._sessionmaker() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(MembershipRow).where(MembershipRow.tenant_id == tenant_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            stmt = select(MembershipRow).where(MembershipRow.tenant_id == tenant_id)
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.execute(stmt)).scalars().all()
             return [_membership_from_row(r) for r in rows]
 
     async def list_memberships_with_user(
-        self, tenant_id: str
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
     ) -> list[tuple[Membership, str | None]]:
         # 单条 join 查询带出 email，消除路由层逐成员 get_user 的 N+1
         async with self._sessionmaker() as session:
-            rows = (
-                await session.execute(
-                    select(MembershipRow, UserRow.email)
-                    .join(UserRow, UserRow.id == MembershipRow.user_id)
-                    .where(MembershipRow.tenant_id == tenant_id)
-                )
-            ).all()
+            stmt = (
+                select(MembershipRow, UserRow.email)
+                .join(UserRow, UserRow.id == MembershipRow.user_id)
+                .where(MembershipRow.tenant_id == tenant_id)
+            )
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.execute(stmt)).all()
             return [(_membership_from_row(m), email) for m, email in rows]
 
-    async def list_user_memberships(self, user_id: str) -> list[Membership]:
+    async def list_user_memberships(
+        self, user_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[Membership]:
         async with self._sessionmaker() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(MembershipRow).where(MembershipRow.user_id == user_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            stmt = select(MembershipRow).where(MembershipRow.user_id == user_id)
+            if limit is not None:
+                stmt = stmt.limit(limit).offset(offset)
+            rows = (await session.execute(stmt)).scalars().all()
             return [_membership_from_row(r) for r in rows]
 
     async def delete_membership(self, tenant_id: str, user_id: str) -> None:

@@ -47,7 +47,9 @@ class Store(Protocol):
 
     async def get_agent(self, tenant_id: str, agent_id: str) -> AgentConfig | None: ...
 
-    async def list_agents(self, tenant_id: str) -> list[AgentConfig]: ...
+    async def list_agents(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[AgentConfig]: ...
 
     async def delete_agent(self, tenant_id: str, agent_id: str) -> None: ...
 
@@ -95,7 +97,9 @@ class Store(Protocol):
 
     async def get_skill(self, tenant_id: str, skill_id: str) -> SkillConfig | None: ...
 
-    async def list_skills(self, tenant_id: str) -> list[SkillConfig]: ...
+    async def list_skills(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[SkillConfig]: ...
 
     async def delete_skill(self, tenant_id: str, skill_id: str) -> None: ...
 
@@ -103,7 +107,9 @@ class Store(Protocol):
 
     async def get_mcp_server(self, tenant_id: str, server_id: str) -> MCPServerSpec | None: ...
 
-    async def list_mcp_servers(self, tenant_id: str) -> list[MCPServerSpec]: ...
+    async def list_mcp_servers(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[MCPServerSpec]: ...
 
     async def delete_mcp_server(self, tenant_id: str, server_id: str) -> None: ...
 
@@ -111,7 +117,9 @@ class Store(Protocol):
 
     async def get_webhook_tool(self, tenant_id: str, tool_id: str) -> WebhookToolSpec | None: ...
 
-    async def list_webhook_tools(self, tenant_id: str) -> list[WebhookToolSpec]: ...
+    async def list_webhook_tools(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[WebhookToolSpec]: ...
 
     async def delete_webhook_tool(self, tenant_id: str, tool_id: str) -> None: ...
 
@@ -120,7 +128,7 @@ class Store(Protocol):
 
     async def get_tenant(self, tenant_id: str) -> Tenant | None: ...
 
-    async def list_tenants(self) -> list[Tenant]: ...
+    async def list_tenants(self, *, limit: int | None = None, offset: int = 0) -> list[Tenant]: ...
 
     # ---- User（顶层实体，无 tenant_id）----
     async def save_user(self, user: User) -> None: ...
@@ -129,21 +137,25 @@ class Store(Protocol):
 
     async def get_user_by_email(self, email: str) -> User | None: ...
 
-    async def list_users(self) -> list[User]: ...
+    async def list_users(self, *, limit: int | None = None, offset: int = 0) -> list[User]: ...
 
     # ---- Membership（user × tenant 关联）----
     async def save_membership(self, membership: Membership) -> None: ...
 
     async def get_membership(self, tenant_id: str, user_id: str) -> Membership | None: ...
 
-    async def list_memberships(self, tenant_id: str) -> list[Membership]: ...
+    async def list_memberships(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[Membership]: ...
 
     async def list_memberships_with_user(
-        self, tenant_id: str
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
     ) -> list[tuple[Membership, str | None]]:
         """列租户成员并一次性带出 user email（消除路由层 N+1）。"""
 
-    async def list_user_memberships(self, user_id: str) -> list[Membership]: ...
+    async def list_user_memberships(
+        self, user_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[Membership]: ...
 
     async def delete_membership(self, tenant_id: str, user_id: str) -> None: ...
 
@@ -187,8 +199,11 @@ class InMemoryStore:
     async def get_agent(self, tenant_id: str, agent_id: str) -> AgentConfig | None:
         return self._agents.get((tenant_id, agent_id))
 
-    async def list_agents(self, tenant_id: str) -> list[AgentConfig]:
-        return [a for (t, _), a in self._agents.items() if t == tenant_id]
+    async def list_agents(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[AgentConfig]:
+        items = [a for (t, _), a in self._agents.items() if t == tenant_id]
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
     async def delete_agent(self, tenant_id: str, agent_id: str) -> None:
         self._agents.pop((tenant_id, agent_id), None)
@@ -284,8 +299,11 @@ class InMemoryStore:
     async def get_skill(self, tenant_id: str, skill_id: str) -> SkillConfig | None:
         return self._skills.get((tenant_id, skill_id))
 
-    async def list_skills(self, tenant_id: str) -> list[SkillConfig]:
-        return [s for (t, _), s in self._skills.items() if t == tenant_id]
+    async def list_skills(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[SkillConfig]:
+        items = [s for (t, _), s in self._skills.items() if t == tenant_id]
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
     async def delete_skill(self, tenant_id: str, skill_id: str) -> None:
         self._skills.pop((tenant_id, skill_id), None)
@@ -296,8 +314,11 @@ class InMemoryStore:
     async def get_mcp_server(self, tenant_id: str, server_id: str) -> MCPServerSpec | None:
         return self._mcp_servers.get((tenant_id, server_id))
 
-    async def list_mcp_servers(self, tenant_id: str) -> list[MCPServerSpec]:
-        return [s for (t, _), s in self._mcp_servers.items() if t == tenant_id]
+    async def list_mcp_servers(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[MCPServerSpec]:
+        items = [s for (t, _), s in self._mcp_servers.items() if t == tenant_id]
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
     async def delete_mcp_server(self, tenant_id: str, server_id: str) -> None:
         self._mcp_servers.pop((tenant_id, server_id), None)
@@ -308,8 +329,11 @@ class InMemoryStore:
     async def get_webhook_tool(self, tenant_id: str, tool_id: str) -> WebhookToolSpec | None:
         return self._webhook_tools.get((tenant_id, tool_id))
 
-    async def list_webhook_tools(self, tenant_id: str) -> list[WebhookToolSpec]:
-        return [t for (tn, _), t in self._webhook_tools.items() if tn == tenant_id]
+    async def list_webhook_tools(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[WebhookToolSpec]:
+        items = [t for (tn, _), t in self._webhook_tools.items() if tn == tenant_id]
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
     async def delete_webhook_tool(self, tenant_id: str, tool_id: str) -> None:
         self._webhook_tools.pop((tenant_id, tool_id), None)
@@ -320,8 +344,9 @@ class InMemoryStore:
     async def get_tenant(self, tenant_id: str) -> Tenant | None:
         return self._tenants.get(tenant_id)
 
-    async def list_tenants(self) -> list[Tenant]:
-        return list(self._tenants.values())
+    async def list_tenants(self, *, limit: int | None = None, offset: int = 0) -> list[Tenant]:
+        items = list(self._tenants.values())
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
     # ---- User ----
     async def save_user(self, user: User) -> None:
@@ -342,8 +367,9 @@ class InMemoryStore:
     async def get_user_by_email(self, email: str) -> User | None:
         return next((u for u in self._users.values() if u.email == email), None)
 
-    async def list_users(self) -> list[User]:
-        return list(self._users.values())
+    async def list_users(self, *, limit: int | None = None, offset: int = 0) -> list[User]:
+        items = list(self._users.values())
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
     # ---- Membership ----
     async def save_membership(self, membership: Membership) -> None:
@@ -352,21 +378,28 @@ class InMemoryStore:
     async def get_membership(self, tenant_id: str, user_id: str) -> Membership | None:
         return self._memberships.get((tenant_id, user_id))
 
-    async def list_memberships(self, tenant_id: str) -> list[Membership]:
-        return [m for m in self._memberships.values() if m.tenant_id == tenant_id]
+    async def list_memberships(
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[Membership]:
+        items = [m for m in self._memberships.values() if m.tenant_id == tenant_id]
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
     async def list_memberships_with_user(
-        self, tenant_id: str
+        self, tenant_id: str, *, limit: int | None = None, offset: int = 0
     ) -> list[tuple[Membership, str | None]]:
         # 单次遍历 + dict 查询，避免路由层逐成员 get_user 的 N+1
-        return [
+        items = [
             (m, self._users[m.user_id].email if m.user_id in self._users else None)
             for m in self._memberships.values()
             if m.tenant_id == tenant_id
         ]
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
-    async def list_user_memberships(self, user_id: str) -> list[Membership]:
-        return [m for m in self._memberships.values() if m.user_id == user_id]
+    async def list_user_memberships(
+        self, user_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[Membership]:
+        items = [m for m in self._memberships.values() if m.user_id == user_id]
+        return items[offset : offset + limit] if limit is not None else items[offset:]
 
     async def delete_membership(self, tenant_id: str, user_id: str) -> None:
         self._memberships.pop((tenant_id, user_id), None)

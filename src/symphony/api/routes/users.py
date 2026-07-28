@@ -1,6 +1,6 @@
 """用户管理（platform_admin）：列用户、建用户、改密/改状态。"""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from symphony.api.deps import PlatformAdminDep, StoreDep
 from symphony.api.schemas import CreateUserRequest, UpdateUserRequest, UserResponse
@@ -11,8 +11,13 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.get("", response_model=list[UserResponse])
-async def list_users(_: PlatformAdminDep, store: StoreDep) -> list[UserResponse]:
-    return [UserResponse.from_user(u) for u in await store.list_users()]
+async def list_users(
+    _: PlatformAdminDep,
+    store: StoreDep,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[UserResponse]:
+    return [UserResponse.from_user(u) for u in await store.list_users(limit=limit, offset=offset)]
 
 
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)

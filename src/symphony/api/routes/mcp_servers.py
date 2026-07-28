@@ -7,7 +7,7 @@ create/update 复用 ``build_resource``（走构造而非 model_copy，确保 ur
 SSRF 与长度校验在更新时也触发）。
 """
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from symphony.api.deps import StoreDep, TenantDep
 from symphony.api.schemas import CreateMcpServerRequest, McpServerResponse, build_resource
@@ -17,8 +17,13 @@ router = APIRouter(prefix="/mcp-servers", tags=["mcp-servers"])
 
 
 @router.get("", response_model=list[McpServerResponse])
-async def list_mcp_servers(tenant: TenantDep, store: StoreDep) -> list[McpServerResponse]:
-    servers = await store.list_mcp_servers(tenant)
+async def list_mcp_servers(
+    tenant: TenantDep,
+    store: StoreDep,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[McpServerResponse]:
+    servers = await store.list_mcp_servers(tenant, limit=limit, offset=offset)
     return [McpServerResponse.from_server(s) for s in servers]
 
 

@@ -9,7 +9,7 @@ Tenant 为顶层治理实体：SaaS 化 L1 的「真租户」入口——严格�
 
 import re
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from symphony.api.deps import PlatformAdminDep, StoreDep
 from symphony.api.schemas import (
@@ -25,8 +25,15 @@ router = APIRouter(prefix="/tenants", tags=["tenants"])
 
 
 @router.get("", response_model=list[TenantResponse])
-async def list_tenants(_: PlatformAdminDep, store: StoreDep) -> list[TenantResponse]:
-    return [TenantResponse.from_tenant(t) for t in await store.list_tenants()]
+async def list_tenants(
+    _: PlatformAdminDep,
+    store: StoreDep,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[TenantResponse]:
+    return [
+        TenantResponse.from_tenant(t) for t in await store.list_tenants(limit=limit, offset=offset)
+    ]
 
 
 @router.post("", response_model=TenantResponse, status_code=status.HTTP_201_CREATED)

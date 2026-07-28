@@ -3,7 +3,7 @@
 只接受 user token（owner/超管）；api_key 拒绝--成员管理是「人」的治理操作。
 """
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from symphony.api.deps import OwnerDep, StoreDep
 from symphony.api.schemas import (
@@ -18,11 +18,17 @@ router = APIRouter(prefix="/tenants", tags=["memberships"])
 
 @router.get("/{tenant_id}/memberships", response_model=list[MembershipResponse])
 async def list_memberships(
-    _: OwnerDep, tenant_id: str, store: StoreDep
+    _: OwnerDep,
+    tenant_id: str,
+    store: StoreDep,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> list[MembershipResponse]:
     return [
         MembershipResponse.from_membership(m, email)
-        for m, email in await store.list_memberships_with_user(tenant_id)
+        for m, email in await store.list_memberships_with_user(
+            tenant_id, limit=limit, offset=offset
+        )
     ]
 
 
@@ -59,9 +65,7 @@ async def update_membership(
     return MembershipResponse.from_membership(updated, u.email if u else None)
 
 
-@router.delete(
-    "/{tenant_id}/memberships/{user_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{tenant_id}/memberships/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_membership(_: OwnerDep, tenant_id: str, user_id: str, store: StoreDep) -> None:
     if await store.get_membership(tenant_id, user_id) is None:
         raise HTTPException(status_code=404, detail="membership not found")
