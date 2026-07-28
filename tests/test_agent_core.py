@@ -29,3 +29,19 @@ async def test_stream_agent_recursion_yields_error_then_ends():
     """流式递归触顶：yield 错误信息后正常结束。"""
     chunks = [c async for c in stream_agent(_LoopAgent(), "hi", "t1")]
     assert any("递归" in c for c in chunks)
+
+
+async def test_run_team_recursion_degrades_gracefully():
+    """team supervisor 递归触顶（反复委派不收敛）优雅降级，不抛 500。"""
+    from langgraph.errors import GraphRecursionError
+
+    from symphony.core.team import run_team
+
+    class LoopTeam:
+        async def ainvoke(self, *a, **kw):
+            raise GraphRecursionError("recursion limit reached")
+
+    output, steps, usage = await run_team(LoopTeam(), "hi", "t1")
+    assert "递归" in output
+    assert steps == []
+    assert usage["total_tokens"] == 0

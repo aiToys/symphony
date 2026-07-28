@@ -513,12 +513,14 @@ class SQLiteStore:
             # email 唯一性预检：与 InMemoryStore.save_user 对称，提供语义化 ValueError
             # （同 id 再存视为 upsert，不视为冲突）；DB 的 unique=True 约束是并发兜底
             clash = (
-                await session.execute(
-                    select(UserRow).where(
-                        UserRow.email == user.email, UserRow.id != user.id
+                (
+                    await session.execute(
+                        select(UserRow).where(UserRow.email == user.email, UserRow.id != user.id)
                     )
                 )
-            ).scalars().first()
+                .scalars()
+                .first()
+            )
             if clash is not None:
                 raise ValueError(f"duplicate email: {user.email}")
             await session.merge(_user_to_row(user))

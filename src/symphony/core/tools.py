@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 # 自定义 webhook 工具的调用约束
 _WEBHOOK_TIMEOUT = 30.0
 _WEBHOOK_MAX_CHARS = 2000
+# MCP server 单次返回工具数上限：防恶意/被劫持 server 注入海量工具撑爆 agent 上下文
+_MCP_MAX_TOOLS = 100
 
 # 禁止租户配置注入的 header：Host/Cookie 等可绕过路由或转发凭据，
 # X-Forwarded-* 可伪造来源链路，Authorization 会被目标服务当作合法凭据。
@@ -185,7 +187,12 @@ async def load_mcp_tools(mcp_servers: list[MCPServerSpec]) -> list[BaseTool]:
         servers[s.name] = conn
     try:
         client = MultiServerMCPClient(servers)  # type: ignore[arg-type]  # TypedDict 构造
-        return await client.get_tools()
+        tools = await client.get_tools()
     except Exception as exc:  # pragma: no cover - 依赖外部 server，覆盖其故障路径
         logger.warning("MCP 工具加载失败（已降级为空）: %s", exc)
         return []
+    # 数量上限：防恶意/被劫持 MCP server 注入海量工具撑爆 agent 上下文/绑定
+    if len(tools) > _MCP_MAX_TOOLS:
+        logger.warning("MCP 返回 %d 个工具，超过上限 %d，已截断", len(tools), _MCP_MAX_TOOLS)
+        tools = tools[:_MCP_MAX_TOOLS]
+    return tools

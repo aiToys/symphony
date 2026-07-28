@@ -195,6 +195,29 @@ async def test_load_mcp_tools_empty_when_no_servers():
     assert await load_mcp_tools([]) == []
 
 
+async def test_load_mcp_tools_truncates_over_limit(monkeypatch):
+    """MCP 返回超过上限的工具被截断（防恶意 server 注入海量工具）。"""
+    import langchain_mcp_adapters.client as mcp_mod
+    from langchain_core.tools import StructuredTool
+
+    from symphony.core.tools import _MCP_MAX_TOOLS, load_mcp_tools
+    from symphony.models.agent import MCPServerSpec
+
+    class FakeClient:
+        def __init__(self, servers):
+            pass
+
+        async def get_tools(self):
+            return [
+                StructuredTool.from_function(lambda: "ok", name=f"t{i}", description="d")
+                for i in range(_MCP_MAX_TOOLS + 50)
+            ]
+
+    monkeypatch.setattr(mcp_mod, "MultiServerMCPClient", FakeClient)
+    tools = await load_mcp_tools([MCPServerSpec(tenant_id="t", name="s", url="http://x")])
+    assert len(tools) == _MCP_MAX_TOOLS
+
+
 async def test_load_mcp_tools_degrades_on_failure(monkeypatch):
     """MCP server 故障时降级为空列表，不抛异常。"""
     import langchain_mcp_adapters.client as mcp_mod
