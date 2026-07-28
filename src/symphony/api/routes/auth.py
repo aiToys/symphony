@@ -38,23 +38,36 @@ def _dummy_hash() -> str:
 # 登录限流：按 email 记录近期失败时间戳（进程内单机；多 worker 需 Redis）。
 # _LOGIN_FAILURES[email] = [timestamp, ...]，访问时按 login_window_secs 裁剪。
 _LOGIN_FAILURES: dict[str, list[float]] = defaultdict(list)
+# 跟踪 email 数上限：防攻击者用海量不同 email 探测致 dict 无界增长。
+_LOGIN_MAX_TRACKED = 10000
 
 
 def _record_login_failure(email: str) -> None:
-    """记录一次登录失败；按窗口裁剪旧条目后追加。"""
+    """记录一次登录失败；按窗口裁剪旧条目后追加，超上限淘汰最旧 email。"""
     now = time.monotonic()
     cutoff = now - settings.login_window_secs
     bucket = [t for t in _LOGIN_FAILURES[email] if t >= cutoff]
     bucket.append(now)
     _LOGIN_FAILURES[email] = bucket
+    # 超上限：淘汰最后失败时间最早的 email（LRU 语义），防 dict 无限增长
+    if len(_LOGIN_FAILURES) > _LOGIN_MAX_TRACKED:
+        oldest = min(_LOGIN_FAILURES, key=lambda e: _LOGIN_FAILURES[e][-1])
+        _LOGIN_FAILURES.pop(oldest, None)
 
 
 def _login_locked(email: str) -> bool:
     """是否已达失败上限（窗口内失败次数 ≥ login_max_attempts）。"""
     now = time.monotonic()
     cutoff = now - settings.login_window_secs
-    recent = [t for t in _LOGIN_FAILURES.get(email, []) if t >= cutoff]
-    _LOGIN_FAILURES[email] = recent  # 顺手裁剪，避免无界增长
+    bucket = _LOGIN_FAILURES.get(email)
+    if not bucket:
+        return False
+    recent = [t for t in bucket if t >= cutoff]
+    if recent:
+        _LOGIN_FAILURES[email] = recent
+    else:
+        # 窗口内无失败：删条目，避免查询不存在的 email 也常驻空 list
+        _LOGIN_FAILURES.pop(email, None)
     return len(recent) >= settings.login_max_attempts
 
 

@@ -124,3 +124,18 @@ def test_current_principal_fallback_is_least_privilege():
     p = current_principal(req)
     assert p.kind == "anonymous_dev"
     assert p.is_platform_admin is False
+
+
+async def test_require_owner_tenant_not_found_returns_404(monkeypatch):
+    """tenant 不存在返 404（精确错误码，而非笼统 403 owner role required）。"""
+    from symphony.config import settings
+
+    monkeypatch.setattr(settings, "api_keys", "k:t1")  # 开启认证
+    store = InMemoryStore()
+    await store.init()
+    u = User(email="o@x.com", password_hash="h")
+    await store.save_user(u)
+    p = Principal(kind="user_session", user=u, is_platform_admin=False)
+    with pytest.raises(HTTPException) as exc:
+        await require_owner(_req(p, "ghost-tenant"), store)
+    assert exc.value.status_code == 404

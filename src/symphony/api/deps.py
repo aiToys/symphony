@@ -138,6 +138,11 @@ async def require_owner(request: Request, store: StoreDep) -> None:  # type: ign
     if principal.kind != "user_session" or principal.user is None:
         raise HTTPException(status_code=403, detail="member management requires user login")
     tid = request.path_params.get("tenant_id", "")
+    tenant = await store.get_tenant(tid)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="tenant not found")
+    if tenant.status == TenantStatus.DISABLED:
+        raise HTTPException(status_code=403, detail="tenant disabled")
     m = await store.get_membership(tid, principal.user.id)
     if m is None or m.role != Role.OWNER:
         raise HTTPException(status_code=403, detail="owner role required")
