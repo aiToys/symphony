@@ -15,23 +15,12 @@
 
 import hmac
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Literal
 
 import bcrypt
 
 from symphony.models.user import User, UserStatus
-from symphony.utils import utc_now
-
-
-def _aware_utc(dt: datetime) -> datetime:
-    """把 offset-naive datetime 视作 UTC 并附加 tzinfo。
-
-    SQLite 的 ``DateTime`` 列不带时区，读回为 naive；而 ``utc_now()`` 返回
-    aware（UTC）时间，直接比较会抛 ``TypeError``。此处统一归一为 aware-UTC。
-    """
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-
+from symphony.utils import aware_utc, utc_now
 
 PrincipalKind = Literal["user_session", "api_key", "admin_key", "anonymous_dev"]
 
@@ -99,7 +88,7 @@ def resolve_principal(headers: dict, store, settings) -> Principal:
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
             session = _sync_get_session(store, token)
-            if session is not None and _aware_utc(session.expires_at) > utc_now():
+            if session is not None and aware_utc(session.expires_at) > utc_now():
                 user = _sync_get_user(store, session.user_id)
                 if user is not None and user.status == UserStatus.ACTIVE:
                     return Principal(
@@ -132,7 +121,7 @@ def resolve_principal(headers: dict, store, settings) -> Principal:
     if auth.lower().startswith("bearer "):
         token = auth[7:].strip()
         session = _sync_get_session(store, token)
-        if session is not None and _aware_utc(session.expires_at) > utc_now():
+        if session is not None and aware_utc(session.expires_at) > utc_now():
             user = _sync_get_user(store, session.user_id)
             if user is not None and user.status == UserStatus.ACTIVE:
                 return Principal(
@@ -178,7 +167,7 @@ async def resolve_principal_async(headers: dict, store, settings) -> Principal:
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
             session = await store.get_session(token)
-            if session is not None and _aware_utc(session.expires_at) > utc_now():
+            if session is not None and aware_utc(session.expires_at) > utc_now():
                 user = await store.get_user(session.user_id)
                 if user is not None and user.status == UserStatus.ACTIVE:
                     return Principal(
@@ -207,7 +196,7 @@ async def resolve_principal_async(headers: dict, store, settings) -> Principal:
     if auth.lower().startswith("bearer "):
         token = auth[7:].strip()
         session = await store.get_session(token)
-        if session is not None and _aware_utc(session.expires_at) > utc_now():
+        if session is not None and aware_utc(session.expires_at) > utc_now():
             user = await store.get_user(session.user_id)
             if user is not None and user.status == UserStatus.ACTIVE:
                 return Principal(
