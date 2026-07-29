@@ -13,6 +13,7 @@ def test_health(client: TestClient):
     assert body["status"] == "ok"
     assert body["llm_mode"] in {"mock", "openai", "anthropic", "openai_compatible"}
     assert "storage" in body and "auth_enabled" in body
+    assert body["version"]  # 版本号非空（开源惯例，便于排查/监控）
 
 
 def test_create_and_get_agent(client: TestClient, tenant_headers):

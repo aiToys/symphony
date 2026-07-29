@@ -35,7 +35,7 @@ from symphony.core.skills import register_builtin_skills
 from symphony.utils import uuid_hex
 
 try:
-    __version__ = _pkg_version("symphony")
+    __version__ = _pkg_version("symphony-platform")
 except PackageNotFoundError:  # 未安装（如直接源码运行未 uv sync）
     __version__ = "0.0.0"
 
@@ -269,9 +269,10 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 @app.get("/health", tags=["meta"])
 async def health() -> dict[str, str]:
-    """健康检查（liveness），附带当前 LLM 模式与认证状态便于排查。"""
+    """健康检查（liveness），附带版本、LLM 模式与认证状态便于排查。"""
     return {
         "status": "ok",
+        "version": __version__,
         "llm_mode": settings.llm_mode,
         "storage": settings.storage_backend,
         "auth_enabled": "on" if (settings.api_keys_set or settings.admin_api_keys_set) else "off",
