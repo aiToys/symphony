@@ -40,13 +40,13 @@ def test_create_invalid_id_rejected(client):
 
 def test_update_tenant_status(client):
     client.post("/tenants", json={"id": "acme", "name": "Acme"})
-    r = client.put("/tenants/acme", json={"name": "Acme", "status": "disabled"})
+    r = client.patch("/tenants/acme", json={"name": "Acme", "status": "disabled"})
     assert r.status_code == 200
     assert r.json()["status"] == TenantStatus.DISABLED.value
 
 
 def test_update_unknown_tenant_404(client):
-    r = client.put("/tenants/ghost", json={"name": "G", "status": "active"})
+    r = client.patch("/tenants/ghost", json={"name": "G", "status": "active"})
     assert r.status_code == 404
 
 
@@ -65,6 +65,6 @@ def test_registered_tenant_admitted(client):
 def test_disabled_tenant_rejected(client):
     """软删除：disabled 租户的请求被 403 拒绝。"""
     client.post("/tenants", json={"id": "acme", "name": "Acme"})
-    client.put("/tenants/acme", json={"name": "Acme", "status": "disabled"})
+    client.patch("/tenants/acme", json={"name": "Acme", "status": "disabled"})
     r = client.get("/agents", headers={"X-Tenant-ID": "acme"})
     assert r.status_code == 403

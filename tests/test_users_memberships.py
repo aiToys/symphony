@@ -85,7 +85,7 @@ def test_owner_can_add_and_update_member(client, store):
     assert resp.status_code == 201
     # 改角色
     mem = asyncio.run(store.get_user_by_email("mem@x.com"))
-    resp = client.put(f"/tenants/t1/memberships/{mem.id}", json={"role": "owner"}, headers=h)
+    resp = client.patch(f"/tenants/t1/memberships/{mem.id}", json={"role": "owner"}, headers=h)
     assert resp.status_code == 200
     assert asyncio.run(store.get_membership("t1", mem.id)).role.value == "owner"
     # 移除（204，与其他资源 DELETE 一致）

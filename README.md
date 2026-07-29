@@ -220,15 +220,16 @@ ADMIN_PASSWORD=change-me-on-first-login
 | POST | `/auth/password` | 自助改密（旧密码→新密码，续发新 token） |
 | GET | `/auth/me` | 当前用户与所属租户（memberships） |
 | GET/POST/PATCH | `/users[/{id}]` | 用户管理（platform_admin：建/禁用/重置密码） |
-| GET/POST/GET/PUT | `/tenants[/{id}]` | 租户管理（platform_admin：建/查询/改状态） |
-| GET/POST/PUT/DELETE | `/tenants/{tid}/memberships[/{uid}]` | 成员管理（owner：邀请/改角色/移除） |
+| GET/POST/GET/PATCH | `/tenants[/{id}]` | 租户管理（platform_admin：建/查询/改状态） |
+| GET/POST/PATCH/DELETE | `/tenants/{tid}/memberships[/{uid}]` | 成员管理（owner：邀请/改角色/移除） |
 | POST | `/agents` | 创建 agent（name + system_prompt + tools + skill_ids + model） |
 | GET | `/agents` | 列出当前租户的 agents |
 | GET | `/agents/{id}` | 查询 agent 配置 |
+| PATCH | `/agents/{id}` | 更新 agent 配置（name/prompt/tools/skill_ids/model） |
 | DELETE | `/agents/{id}` | 删除 agent（幂等 204） |
 | GET | `/tools` | 列出内置工具（只读） |
-| GET/POST/GET/PUT/DELETE | `/mcp-servers[/{id}]` | MCP server 资源 CRUD（多 agent 引用，集中管理 token） |
-| GET/POST/GET/PUT/DELETE | `/webhook-tools[/{id}]` | webhook 工具资源 CRUD（HTTP 接口包装为工具） |
+| GET/POST/GET/PATCH/DELETE | `/mcp-servers[/{id}]` | MCP server 资源 CRUD（多 agent 引用，集中管理 token） |
+| GET/POST/GET/PATCH/DELETE | `/webhook-tools[/{id}]` | webhook 工具资源 CRUD（HTTP 接口包装为工具） |
 | POST | `/agents/{id}/runs` | 提交单 agent 任务（`mode=sync\|async`） |
 | POST | `/agents/{id}/runs/stream` | 流式执行（SSE 逐 token 推送） |
 | POST | `/teams/runs` | supervisor 协作（supervisor + workers） |

@@ -44,7 +44,7 @@ async def get_mcp_server(server_id: str, tenant: TenantDep, store: StoreDep) -> 
     return McpServerResponse.from_server(server)
 
 
-@router.put("/{server_id}", response_model=McpServerResponse)
+@router.patch("/{server_id}", response_model=McpServerResponse)
 async def update_mcp_server(
     server_id: str, req: CreateMcpServerRequest, tenant: TenantDep, store: StoreDep
 ) -> McpServerResponse:

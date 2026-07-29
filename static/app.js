@@ -352,7 +352,7 @@ async function createAgent() {
 
 async function updateAgent(id) {
   if (!$("#agName").value.trim()) { toast("请填写 Agent 名称", "error"); return; }
-  try { await api("PUT", `/agents/${id}`, _agentFormBody()); closeModal(); toast("Agent 已更新", "success"); renderAgents(); } catch {}
+  try { await api("PATCH", `/agents/${id}`, _agentFormBody()); closeModal(); toast("Agent 已更新", "success"); renderAgents(); } catch {}
 }
 
 function showAgent(id) {
@@ -563,7 +563,7 @@ async function createMcpServer() {
 }
 async function updateMcpServer(id) {
   if (!$("#msName").value.trim() || !$("#msUrl").value.trim()) { toast("请填写名称和 URL", "error"); return; }
-  try { await api("PUT", `/mcp-servers/${id}`, _mcpFormBody()); closeModal(); toast("MCP Server 已更新", "success"); renderTools(); } catch {}
+  try { await api("PATCH", `/mcp-servers/${id}`, _mcpFormBody()); closeModal(); toast("MCP Server 已更新", "success"); renderTools(); } catch {}
 }
 function showMcpServer(id) {
   const s = state.mcpServers.find(x => x.id === id); if (!s) return;
@@ -604,7 +604,7 @@ async function createWebhookTool() {
 }
 async function updateWebhookTool(id) {
   if (!$("#wtName").value.trim() || !$("#wtUrl").value.trim()) { toast("请填写名称和 URL", "error"); return; }
-  try { await api("PUT", `/webhook-tools/${id}`, _webhookFormBody()); closeModal(); toast("Webhook 工具已更新", "success"); renderTools(); } catch {}
+  try { await api("PATCH", `/webhook-tools/${id}`, _webhookFormBody()); closeModal(); toast("Webhook 工具已更新", "success"); renderTools(); } catch {}
 }
 function showWebhookTool(id) {
   const t = state.webhookTools.find(x => x.id === id); if (!t) return;
@@ -883,7 +883,7 @@ async function createTenant() {
 function toggleTenant(id, status) {
   const verb = status === "disabled" ? "禁用" : "启用";
   confirmAction(`${verb}租户`, `<p>确认${verb}租户 <b>${esc(id)}</b>？</p>${status === "disabled" ? '<p class="muted">禁用后该租户的请求将被拒绝（403）。</p>' : ""}`, async () => {
-    try { await api("PUT", `/tenants/${id}`, { name: id, status }); toast(`已${verb}`, "success"); renderTenants(); } catch (e) {}
+    try { await api("PATCH", `/tenants/${id}`, { name: id, status }); toast(`已${verb}`, "success"); renderTenants(); } catch (e) {}
   });
 }
 
@@ -956,7 +956,7 @@ function showChangeRole(uid, cur) {
 }
 async function changeRole(uid) {
   const role = $("#crRole").value;
-  try { await api("PUT", `/tenants/${currentTenant()}/memberships/${uid}`, { role }); closeModal(); toast("角色已更新", "success"); renderMembers(); } catch (e) {}
+  try { await api("PATCH", `/tenants/${currentTenant()}/memberships/${uid}`, { role }); closeModal(); toast("角色已更新", "success"); renderMembers(); } catch (e) {}
 }
 function removeMember(uid) {
   confirmAction("移除成员", `<p>确认从当前租户移除成员 <b>${esc(uid)}</b>？</p>`, async () => {

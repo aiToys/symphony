@@ -69,7 +69,7 @@ def test_delete_skill_success(client: TestClient, tenant_headers, other_tenant_h
 
 
 def test_update_skill_preserves_namespace_when_blank(client: TestClient, tenant_headers):
-    """PUT skill 时 namespace 留空应保留原 namespace。"""
+    """PATCH skill 时 namespace 留空应保留原 namespace。"""
     sid = client.post(
         "/skills",
         json={"name": "My Skill", "namespace": "custom_ns"},
@@ -88,7 +88,7 @@ def test_update_skill_preserves_namespace_when_blank(client: TestClient, tenant_
 
 
 def test_update_skill_preserves_unset_fields(client: TestClient, tenant_headers):
-    """PUT skill 仅更新显式字段，未指定的 workflow/tools/prompt_fragment 保留原值。
+    """PATCH skill 仅更新显式字段，未指定的 workflow/tools/prompt_fragment 保留原值。
 
     修复前 update_skill 用 model_dump() 含全部默认值覆写，未指定字段被静默清空。
     """
@@ -373,7 +373,7 @@ def test_mcp_server_crud(client: TestClient, tenant_headers):
     assert len(client.get("/mcp-servers", headers=tenant_headers).json()) >= 1
     assert client.get(f"/mcp-servers/{sid}", headers=tenant_headers).json()["name"] == "gh"
 
-    updated = client.put(
+    updated = client.patch(
         f"/mcp-servers/{sid}",
         json={
             "name": "gh2",
@@ -400,7 +400,7 @@ def test_webhook_tool_crud(client: TestClient, tenant_headers):
     tid = created.json()["id"]
 
     assert client.get(f"/webhook-tools/{tid}", headers=tenant_headers).json()["method"] == "POST"
-    updated = client.put(
+    updated = client.patch(
         f"/webhook-tools/{tid}",
         json={"name": "q2", "url": "http://example.com/q2", "method": "GET"},
         headers=tenant_headers,
@@ -465,7 +465,7 @@ def test_update_agent(client: TestClient, tenant_headers):
     created = client.post(
         "/agents", json={"name": "old", "model": "mock"}, headers=tenant_headers
     ).json()
-    updated = client.put(
+    updated = client.patch(
         f"/agents/{created['id']}",
         json={"name": "new", "model": "mock", "system_prompt": "updated", "tools": ["echo"]},
         headers=tenant_headers,

@@ -44,7 +44,7 @@ async def get_webhook_tool(tool_id: str, tenant: TenantDep, store: StoreDep) -> 
     return WebhookToolResponse.from_tool(tool)
 
 
-@router.put("/{tool_id}", response_model=WebhookToolResponse)
+@router.patch("/{tool_id}", response_model=WebhookToolResponse)
 async def update_webhook_tool(
     tool_id: str, req: CreateWebhookToolRequest, tenant: TenantDep, store: StoreDep
 ) -> WebhookToolResponse:

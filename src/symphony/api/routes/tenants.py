@@ -66,7 +66,7 @@ async def get_tenant(_: PlatformAdminDep, tenant_id: str, store: StoreDep) -> Te
     return TenantResponse.from_tenant(tenant)
 
 
-@router.put("/{tenant_id}", response_model=TenantResponse)
+@router.patch("/{tenant_id}", response_model=TenantResponse)
 async def update_tenant(
     _: PlatformAdminDep,
     tenant_id: str,

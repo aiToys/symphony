@@ -37,7 +37,7 @@ async def get_agent(agent_id: str, tenant: TenantDep, store: StoreDep) -> AgentR
     return AgentResponse.from_agent(agent)
 
 
-@router.put("/{agent_id}", response_model=AgentResponse)
+@router.patch("/{agent_id}", response_model=AgentResponse)
 async def update_agent(
     agent_id: str, req: CreateAgentRequest, tenant: TenantDep, store: StoreDep
 ) -> AgentResponse:

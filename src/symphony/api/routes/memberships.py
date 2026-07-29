@@ -50,7 +50,7 @@ async def add_membership(
     return MembershipResponse.from_membership(m, u.email)
 
 
-@router.put("/{tenant_id}/memberships/{user_id}", response_model=MembershipResponse)
+@router.patch("/{tenant_id}/memberships/{user_id}", response_model=MembershipResponse)
 async def update_membership(
     _: OwnerDep, tenant_id: str, user_id: str, req: UpdateMembershipRequest, store: StoreDep
 ) -> MembershipResponse:
