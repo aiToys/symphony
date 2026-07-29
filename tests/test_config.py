@@ -69,3 +69,24 @@ def test_admin_api_keys_set():
 
     assert Settings(admin_api_keys="a, b ,").admin_api_keys_set == {"a", "b"}
     assert Settings().admin_api_keys_set == set()
+
+
+def test_llm_with_timeout_injects_default():
+    """_with_timeout 在 params 缺省时注入全局默认超时（防真实 LLM 无响应无限挂起）。"""
+    from symphony.config import settings
+    from symphony.core.llm import _with_timeout
+
+    assert _with_timeout({}, "timeout") == {"timeout": settings.llm_request_timeout}
+
+
+def test_llm_with_timeout_respects_explicit():
+    """agent.model_params 显式设置的超时优先，不被默认值覆盖；不同 provider 的 key 互不干扰。"""
+    from symphony.config import settings
+    from symphony.core.llm import _with_timeout
+
+    assert _with_timeout({"timeout": 5}, "timeout") == {"timeout": 5}
+    # OpenAI 用 timeout、Anthropic 用 default_request_timeout，二者互不覆盖
+    assert _with_timeout({"timeout": 5}, "default_request_timeout") == {
+        "timeout": 5,
+        "default_request_timeout": settings.llm_request_timeout,
+    }

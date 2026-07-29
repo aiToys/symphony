@@ -24,6 +24,18 @@ from symphony.config import settings
 KNOWN_MODES = {"mock", "openai", "anthropic", "openai_compatible"}
 
 
+def _with_timeout(params: dict[str, Any], key: str) -> dict[str, Any]:
+    """注入默认 LLM 请求超时；agent.model_params 已显式设置同名字段则保留其值。
+
+    OpenAI 系用 ``timeout``，Anthropic 用 ``default_request_timeout``——按 provider
+    传入对应 key。默认值来自 ``settings.llm_request_timeout``，防真实 LLM 无响应时
+    无限挂起、耗尽执行器并发槽位。
+    """
+    if key in params:
+        return params
+    return {**params, key: settings.llm_request_timeout}
+
+
 class MockChatModel(BaseChatModel):
     """Mock ChatModel：用预设脚本演示 ReAct 循环。
 
@@ -159,7 +171,7 @@ def _openai_model(params: dict[str, Any]) -> BaseChatModel:
     return ChatOpenAI(
         model=settings.openai_model,
         api_key=SecretStr(settings.openai_api_key),
-        **params,
+        **_with_timeout(params, "timeout"),
     )
 
 
@@ -172,7 +184,7 @@ def _anthropic_model(params: dict[str, Any]) -> BaseChatModel:
     return ChatAnthropic(
         model=settings.anthropic_model,  # type: ignore[call-arg]  # stub 缺 model alias
         api_key=SecretStr(settings.anthropic_api_key),
-        **params,
+        **_with_timeout(params, "default_request_timeout"),
     )
 
 
@@ -204,5 +216,5 @@ def _openai_compatible_model(model: str | None, params: dict[str, Any]) -> BaseC
         model=selected_model,
         api_key=SecretStr(settings.openai_compatible_api_key),
         base_url=settings.openai_compatible_base_url,
-        **params,
+        **_with_timeout(params, "timeout"),
     )

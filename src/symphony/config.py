@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     openai_compatible_base_url: str = ""
     openai_compatible_api_key: str = ""
     openai_compatible_model: str = ""
+    # LLM 单次请求超时（秒）：真实 provider 无响应时避免无限挂起占用执行器槽位；
+    # agent.model_params 中显式设置 timeout / default_request_timeout 优先级更高，可覆盖。
+    llm_request_timeout: float = 60.0
 
     # 服务
     host: str = "0.0.0.0"
