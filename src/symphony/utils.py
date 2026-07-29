@@ -44,6 +44,14 @@ def aware_utc(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
+def empty_usage() -> dict[str, int]:
+    """零 token 用量字典（input/output/total 三键）。
+
+    单一来源，供 agent 递归兜底、编排累计初值等共享，避免零值字面量散落多模块。
+    """
+    return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+
+
 def uuid_hex() -> str:
     """生成 32 位无连字符的 UUID（适合作为业务主键）。"""
     return uuid4().hex

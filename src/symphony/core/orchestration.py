@@ -9,6 +9,7 @@ import logging
 
 from symphony.core.agent import build_agent, run_agent
 from symphony.models.agent import AgentConfig, RunStep
+from symphony.utils import empty_usage
 
 logger = logging.getLogger(__name__)
 
@@ -17,10 +18,6 @@ def _label(steps: list[RunStep], agent_name: str) -> None:
     """给步骤标注所属 agent（独立字段），不污染 content 原始数据。"""
     for s in steps:
         s.agent_name = agent_name
-
-
-def _empty_usage() -> dict[str, int]:
-    return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
 
 def _add_usage(total: dict[str, int], usage: dict[str, int]) -> None:
@@ -42,7 +39,7 @@ async def run_pipeline(
     """
     current = user_input
     all_steps: list[RunStep] = []
-    total = _empty_usage()
+    total = empty_usage()
     for i, cfg in enumerate(configs):
         agent = await build_agent(cfg, store)
         try:
@@ -79,7 +76,7 @@ async def run_fanout(
         *[_run_one(i, c) for i, c in enumerate(configs)], return_exceptions=True
     )
     all_steps: list[RunStep] = []
-    total = _empty_usage()
+    total = empty_usage()
     parts: list[str] = []
     for cfg, result in zip(configs, results, strict=True):
         if isinstance(result, BaseException):

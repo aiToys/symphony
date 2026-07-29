@@ -527,10 +527,10 @@ def test_run_returns_token_usage(client: TestClient, tenant_headers):
 
 
 def test_sum_usage_accumulates_metadata():
-    """_sum_usage 累加消息 usage_metadata（真实 LLM 携带，mock 无）。"""
+    """sum_usage 累加消息 usage_metadata（真实 LLM 携带，mock 无）。"""
     from langchain_core.messages import AIMessage
 
-    from symphony.core.agent import _sum_usage
+    from symphony.core.agent import sum_usage
 
     msgs = [
         AIMessage(
@@ -542,7 +542,7 @@ def test_sum_usage_accumulates_metadata():
             usage_metadata={"input_tokens": 20, "output_tokens": 8, "total_tokens": 28},
         ),
     ]
-    usage = _sum_usage(msgs)
+    usage = sum_usage(msgs)
     assert usage == {"input_tokens": 30, "output_tokens": 13, "total_tokens": 43}
 
 

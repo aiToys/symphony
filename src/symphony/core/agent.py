@@ -34,6 +34,7 @@ from symphony.core.tools import (
 )
 from symphony.models.agent import AgentConfig, MCPServerSpec, RunStep, WebhookToolSpec
 from symphony.store.base import Store
+from symphony.utils import empty_usage
 
 logger = logging.getLogger(__name__)
 
@@ -167,10 +168,6 @@ async def _resolve_webhook_tools(config: AgentConfig, store: Store | None) -> li
     return tools
 
 
-def _empty_usage() -> dict[str, int]:
-    return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
-
-
 # 递归触顶时的兜底输出（agent 卡在工具循环，无法收敛到最终答案）
 _RECURSION_ERROR_OUTPUT = "[error] agent 超出递归上限（可能工具调用循环未收敛，请检查工具/prompt）"
 
@@ -198,21 +195,21 @@ async def run_agent(
             settings.agent_recursion_limit,
             thread_id,
         )
-        return _RECURSION_ERROR_OUTPUT, [], _empty_usage()
+        return _RECURSION_ERROR_OUTPUT, [], empty_usage()
     messages = result.get("messages", [])
     steps = extract_steps(messages)
     output = final_output(messages)
-    usage = _sum_usage(messages)
+    usage = sum_usage(messages)
     return output, steps, usage
 
 
-def _sum_usage(messages: list) -> dict[str, int]:
+def sum_usage(messages: list) -> dict[str, int]:
     """累加消息 usage_metadata（input/output/total tokens）。
 
     langchain BaseMessage 在真实 LLM 下携带 usage_metadata；mock 模型无此字段，
     返回全 0（不影响持久化，仅表示无可用数据）。
     """
-    total = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    total = empty_usage()
     for msg in messages:
         um = getattr(msg, "usage_metadata", None)
         if um:
@@ -220,10 +217,6 @@ def _sum_usage(messages: list) -> dict[str, int]:
             total["output_tokens"] += int(um.get("output_tokens", 0))
             total["total_tokens"] += int(um.get("total_tokens", 0))
     return total
-
-
-# 公共访问点（供 team 等模块复用，避免触及私有成员）
-sum_usage = _sum_usage
 
 
 async def stream_agent(agent, user_input: str, thread_id: str):

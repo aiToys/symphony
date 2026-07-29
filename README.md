@@ -274,7 +274,7 @@ class DataAnalysisSkill(Skill):
 
 通过 API 或控制台创建，仅同租户可见，修改后立即对所有挂载它的 agent 生效。
 
-## 架构
+## 关键抽象与可替换实现
 
 ```
 Web 控制台 / API (FastAPI + 认证中间件)
