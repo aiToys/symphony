@@ -327,7 +327,7 @@ uv run pytest -v
 
 覆盖：健康检查、Agent CRUD、租户隔离、认证、同步/异步闭环、executor 背压与优雅关闭、SQLite 持久化（重启不丢）、supervisor / pipeline / fan-out 协作、多 LLM provider、存储后端配置、skill 加载与 namespace 隔离、动态 skill 实时生效、子工作流工具生成、演示数据播种（幂等 + 租户隔离）、输入校验与多租户越权防御。运行 `uv run pytest -v` 查看全部用例。
 
-**CI 质量门禁**：ruff（lint + format）+ **mypy 类型检查**（src 全量）+ **覆盖率 ≥ 85%**（当前 90%）+ **Postgres 后端方言无关性验证**（postgres service job）。
+**CI 质量门禁**：ruff（lint + format）+ **mypy 类型检查**（src 全量）+ **覆盖率 ≥ 85%**（当前 91%）+ **Postgres 后端方言无关性验证**（postgres service job）。
 
 ## 项目结构
 

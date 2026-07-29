@@ -1,6 +1,6 @@
 [project]
 name = "symphony-platform"
-version = "0.1.0"
+version = "0.2.0"
 description = "现代化 agent 协作平台：单/多 agent 编排、Skill 能力包、多租户、可持久化"
 readme = "README.md"
 license = { text = "MIT" }

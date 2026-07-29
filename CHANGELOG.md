@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-07-29
+
 ### Removed
 - **清理悬空依赖**：移除 `email-validator`（API 层邮箱校验改用自定义宽松校验器 `EmailField`，放行 `.local` 等保留 TLD，不再依赖 email-validator）、`passlib[bcrypt]`（密码哈希直连 `bcrypt` 库，因 passlib 1.7.4 与 bcrypt 5.x 不兼容）及其传递依赖 `dnspython`。`bcrypt>=4.0` 改为直接依赖。
 
@@ -73,8 +75,8 @@
 - **容器化**：多阶段 `Dockerfile`（uv + python:3.12-slim）+ `docker-compose.yml`（app + postgres）
 - **示例**：`examples/`（单 agent / pipeline / SSE 消费，均零配置可跑）
 - **开源治理**：`SECURITY.md`（漏洞披露）、`CODE_OF_CONDUCT.md`（Contributor Covenant）；`pyproject.toml` 补全 license / authors / classifiers / keywords / urls
-- **测试覆盖**：73→97，新增 cancel / health_ready / 分页 / model_params / 未绑定 key 拒绝 / fail-fast / shutdown 超时 / 复合 PK / SSE / executor 背压等
-- **工程严谨性（CI）**：mypy 类型检查（src 全量，0 错误）+ 覆盖率门禁（`--cov-fail-under=85`，当前 90%）+ PostgresStore 方言无关性验证（CI postgres service job + `test_postgres_store.py`，兑现“方言无关”承诺）
+- **测试覆盖**：73→238，新增 cancel / health_ready / 分页 / model_params / 未绑定 key 拒绝 / fail-fast / shutdown 超时 / 复合 PK / SSE / executor 背压 / 认证 / 租户实体 / 用户体系 / 级联清理 / LLM 超时 等
+- **工程严谨性（CI）**：mypy 类型检查（src 全量，0 错误）+ 覆盖率门禁（`--cov-fail-under=85`，当前 91%）+ PostgresStore 方言无关性验证（CI postgres service job + `test_postgres_store.py`，兑现“方言无关”承诺）
 
 ### Changed
 - **AgentConfig 字段重命名（breaking）**：`custom_tools` -> `webhook_tool_ids`、`mcp_servers` -> `mcp_server_ids`（内嵌配置 -> 独立资源引用）。旧内嵌字段不再支持，需先建 MCP server / webhook 工具资源再引用
