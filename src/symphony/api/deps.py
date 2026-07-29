@@ -149,3 +149,16 @@ async def require_owner(request: Request, store: StoreDep) -> None:  # type: ign
 
 
 OwnerDep = Annotated[None, Depends(require_owner)]
+
+
+async def purge_agent_reference(store: Store, tenant: str, field: str, removed_id: str) -> None:
+    """删除租户资源后，级联清理 agent 的引用列表（避免悬空 id 残留）。
+
+    ``field`` 为 ``AgentConfig`` 上的引用列表属性名（mcp_server_ids / webhook_tool_ids）。
+    只重写引用了 ``removed_id`` 的 agent，避免全量写放大。
+    """
+    for agent in await store.list_agents(tenant):
+        refs = getattr(agent, field)
+        if removed_id in refs:
+            setattr(agent, field, [i for i in refs if i != removed_id])
+            await store.save_agent(agent)

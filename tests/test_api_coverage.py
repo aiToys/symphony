@@ -437,6 +437,29 @@ def test_delete_mcp_server_cascades_agent_reference(client: TestClient, tenant_h
     assert after["mcp_server_ids"] == []  # 悬空引用被级联清理
 
 
+def test_delete_webhook_tool_cascades_agent_reference(client: TestClient, tenant_headers):
+    """删除 webhook 工具级联清理引用它的 agent（与 mcp cascade 同构，覆盖 field=webhook_tool_ids 路径）。"""
+    wh = client.post(
+        "/webhook-tools",
+        json={
+            "name": "get_weather",
+            "url": "http://example.com/weather",
+            "method": "GET",
+            "params": {"city": {"type": "string"}},
+        },
+        headers=tenant_headers,
+    ).json()
+    ag = client.post(
+        "/agents",
+        json={"name": "a", "model": "mock", "webhook_tool_ids": [wh["id"]]},
+        headers=tenant_headers,
+    ).json()
+    assert ag["webhook_tool_ids"] == [wh["id"]]
+    client.delete(f"/webhook-tools/{wh['id']}", headers=tenant_headers)
+    after = client.get(f"/agents/{ag['id']}", headers=tenant_headers).json()
+    assert after["webhook_tool_ids"] == []  # 悬空引用被级联清理
+
+
 def test_update_agent(client: TestClient, tenant_headers):
     """PUT /agents/{id} 更新配置（保留 id/created_at）。"""
     created = client.post(

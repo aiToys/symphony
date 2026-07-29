@@ -9,7 +9,7 @@ SSRF 与长度校验在更新时也触发）。
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from symphony.api.deps import StoreDep, TenantDep
+from symphony.api.deps import StoreDep, TenantDep, purge_agent_reference
 from symphony.api.schemas import CreateMcpServerRequest, McpServerResponse, build_resource
 from symphony.models.agent import MCPServerSpec
 
@@ -61,7 +61,4 @@ async def delete_mcp_server(server_id: str, tenant: TenantDep, store: StoreDep) 
     # 跨租户/不存在均返回 204（避免探测租户内资源存在性，与 agents 一致）
     await store.delete_mcp_server(tenant, server_id)
     # 级联清理 agent 引用：避免悬空 id 残留（build_agent 会跳过，但 API 不再返回无效 id）
-    for agent in await store.list_agents(tenant):
-        if server_id in agent.mcp_server_ids:
-            agent.mcp_server_ids = [i for i in agent.mcp_server_ids if i != server_id]
-            await store.save_agent(agent)
+    await purge_agent_reference(store, tenant, "mcp_server_ids", server_id)
