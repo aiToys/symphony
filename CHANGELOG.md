@@ -8,12 +8,16 @@
 - **清理悬空依赖**：移除 `email-validator`（API 层邮箱校验改用自定义宽松校验器 `EmailField`，放行 `.local` 等保留 TLD，不再依赖 email-validator）、`passlib[bcrypt]`（密码哈希直连 `bcrypt` 库，因 passlib 1.7.4 与 bcrypt 5.x 不兼容）及其传递依赖 `dnspython`。`bcrypt>=4.0` 改为直接依赖。
 
 ### Changed
+- **⚠️ 破坏性：update 端点统一 PATCH**：`/agents/{id}`、`/mcp-servers/{id}`、`/webhook-tools/{id}`、`/tenants/{id}`、`/tenants/{tid}/memberships/{uid}` 的更新方法从 `PUT` 改为 `PATCH`（与 `/skills`、`/users` 一致——均为部分更新且 id 不可改）。客户端需改用 `PATCH`。
+- **DRY 收敛（续）**：mcp/webhook 删除级联清理抽 `purge_agent_reference` helper；datetime 归一统一到 `utils.aware_utc`（auth 不再自带副本）；token 用量零值统一 `utils.empty_usage`，`sum_usage` 由私有别名提升为正式公开名。
 - **首屏体验**：未登录访问控制台不再闪现「认证失败」提示——无 token 时的 401 静默处理，仅显示登录页（有 token 却 401 才提示重登，判定 session 失效）。
 - **启动加速**：登录恒定时间校验用的 `_DUMMY_HASH` 改为懒加载（`lru_cache`），把 ~235ms bcrypt 计算从模块导入推迟到首条用户不存在登录时，启动与测试收集不再阻塞。
 - **⚠️ 破坏性：AdminDep 替换**：`/tenants` 管理面保护从管理 API Key（`AdminDep`）升级为「平台超管用户」（`PlatformAdminDep`，接受超管 user token 与 admin key）；`POST /tenants` 增加可选 `owner_email` 指派首个 owner。admin key 仍可作为服务间凭证。
 - **⚠️ 破坏性：租户严格准入**：未注册的 `X-Tenant-ID` 现返回 `404 tenant not found`（原行为是隐式创建租户）。升级方需用 `TENANTS` env 或管理 API 显式声明租户。这是 SaaS 化的有意变更——把「伪租户」（请求头捏造）变成「真租户」（须注册）。被禁用（`status=disabled`）的租户请求返回 `403`。
 
 ### Added
+- **LLM 请求超时**：`LLM_REQUEST_TIMEOUT`（默认 60s）为所有真实 provider（OpenAI / Anthropic / 兼容网关）注入默认请求超时，防无响应调用无限挂起耗尽执行器槽位；agent `model_params` 显式 `timeout` / `default_request_timeout` 可覆盖。
+- **/health 暴露版本**：健康检查新增 `version` 字段（取自包元数据），便于排查与监控。
 - **登录限流（暴力破解防护）**：`/auth/login` 按 email 滑窗限流——`LOGIN_WINDOW_SECS`（默认 600s）内 `LOGIN_MAX_ATTEMPTS`（默认 10）次失败后返回 `429`，成功登录清零计数；disabled（凭证正确但禁用）不计入失败，避免锁定已知正确密码的合法用户。补足 bcrypt 慢哈希之外的应用层兜底（进程内单机；多 worker 需 Redis）。限流后无论凭证对错一律 429，不泄漏账号存在性。
 - **成员列表带出邮箱**：`GET /tenants/{id}/memberships` 经 store 联表（`list_memberships_with_user`）一次性返回 `user_email`，消除逐成员 `get_user` 的 N+1 查询。
 - **用户体系（SaaS 化 L2）**：引入 `User` / `Membership`（owner/member）/ `Session`（opaque token，存 store，可即时吊销）三实体；人类用户可经 `POST /auth/login` 登录签发短期 token，`/auth/me` 返回当前用户与可切换租户。统一 Principal 模型：中间件把请求解析为四态主体（user_session / api_key / admin_key / anonymous_dev），权限依赖从中派生。
@@ -91,6 +95,7 @@
 - 删除 store 层 `_builtin` 虚拟租户的 get/list/覆盖保护死代码与 `TenantViolationError`（覆盖保护移至路由层）
 
 ### Fixed
+- **__version__ 包名错误**：`importlib.metadata.version("symphony")` 改为 `"symphony-platform"`（实际 distribution 名），修复版本号总回退 `0.0.0` 致 OpenAPI info 与 `/health` 版本失真。
 - **skill_ids 持久化丢失**：SQLite/Postgres 后端 `AgentRow` 缺 `skill_ids` 列致 agent 的 skill 关联重启后静默丢失（InMemoryStore 不受影响，故长期未暴露）；补列 + 迁移
 - **stream finally 覆盖 CANCELLED**：流式 run 客户端断开时，若 run 已被并发 cancel 标记 CANCELLED，finally 不再误覆写为 FAILED（排除集合补 CANCELLED）
 - **切换租户后 Runs 页 agent 下拉缓存**：`renderRuns` 改为每次拉当前租户 agents
